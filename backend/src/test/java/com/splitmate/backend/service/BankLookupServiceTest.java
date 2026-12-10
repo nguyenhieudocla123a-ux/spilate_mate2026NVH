@@ -48,4 +48,20 @@ class BankLookupServiceTest {
         assertNull(res.accountName());
         assertTrue(res.message().contains("không tồn tại"));
     }
+
+    @Test
+    void parsesFreeQuotaExceededCode44() {
+        BankLookupService service = new BankLookupService("cid", "key");
+        String json = """
+                {
+                  "code": "44",
+                  "desc": "Free API Key. Limit exceed. Please contact us(https://casso.vn) to get production Api Key.",
+                  "data": null
+                }
+                """;
+        BankLookupService.LookupResult res = service.parseLookupResponse("0325864908", json);
+        assertFalse(res.valid());
+        assertNull(res.accountName());
+        assertTrue(res.message().contains("Hết lượt tra cứu miễn phí"));
+    }
 }

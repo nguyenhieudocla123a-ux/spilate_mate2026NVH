@@ -4,6 +4,7 @@ import com.splitmate.backend.entity.User;
 import com.splitmate.backend.repository.UserRepository;
 import com.splitmate.backend.security.JwtService;
 import com.splitmate.backend.service.GoogleAuthService;
+import com.splitmate.backend.service.PasswordResetService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -14,6 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -24,13 +26,15 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final GoogleAuthService googleAuthService;
+    private final PasswordResetService passwordResetService;
 
     public AuthController(UserRepository userRepo, PasswordEncoder passwordEncoder, JwtService jwtService,
-                          GoogleAuthService googleAuthService) {
+                          GoogleAuthService googleAuthService, PasswordResetService passwordResetService) {
         this.userRepo = userRepo;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.googleAuthService = googleAuthService;
+        this.passwordResetService = passwordResetService;
     }
 
     public record GoogleLoginRequest(@NotBlank String idToken) {}
@@ -47,6 +51,16 @@ public class AuthController {
     ) {}
 
     public record AuthResponse(String accessToken, User user) {}
+
+    public record ForgotPasswordRequest(@Email @NotBlank String email) {}
+
+    public record VerifyOtpRequest(@Email @NotBlank String email, @NotBlank String otp) {}
+
+    public record ResetPasswordRequest(
+            @Email @NotBlank String email,
+            @NotBlank String otp,
+            @NotBlank @Size(min = 6) String newPassword
+    ) {}
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
@@ -99,5 +113,21 @@ public class AuthController {
         }
         return userRepo.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    @PostMapping("/forgot-password")
+    public PasswordResetService.SendOtpResult forgotPassword(@Valid @RequestBody ForgotPasswordRequest req) {
+        return passwordResetService.sendOtp(req.email());
+    }
+
+    @PostMapping("/verify-otp")
+    public PasswordResetService.VerifyOtpResult verifyOtp(@Valid @RequestBody VerifyOtpRequest req) {
+        return passwordResetService.verifyOtp(req.email(), req.otp());
+    }
+
+    @PostMapping("/reset-password")
+    public Map<String, Object> resetPassword(@Valid @RequestBody ResetPasswordRequest req) {
+        passwordResetService.resetPassword(req.email(), req.otp(), req.newPassword());
+        return Map.of("success", true, "message", "Đổi mật khẩu thành công!");
     }
 }

@@ -11,6 +11,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Verifies a Vietnamese bank account against NAPAS/VietQR Lookup API
@@ -31,6 +32,7 @@ public class BankLookupService {
     private final String apiKey;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final Map<String, LookupResult> verifiedCache = new ConcurrentHashMap<>();
 
     public BankLookupService(
             @Value("${app.vietqr.client-id:}") String clientId,
@@ -61,6 +63,12 @@ public class BankLookupService {
             );
         }
 
+        String cacheKey = cleanBin + ":" + cleanAcc;
+        LookupResult cached = verifiedCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
         try {
             String responseJson = restClient.post()
                     .uri("/v2/lookup")
@@ -71,7 +79,11 @@ public class BankLookupService {
                     .retrieve()
                     .body(String.class);
 
-            return parseLookupResponse(cleanAcc, responseJson);
+            LookupResult parsed = parseLookupResponse(cleanAcc, responseJson);
+            if (parsed.valid()) {
+                verifiedCache.put(cacheKey, parsed);
+            }
+            return parsed;
         } catch (RestClientResponseException ex) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY,
@@ -116,7 +128,7 @@ public class BankLookupService {
             case "42" -> "Số tài khoản không tồn tại hoặc không thuộc ngân hàng đã chọn.";
             case "21" -> "Mã ngân hàng (BIN) không hợp lệ.";
             case "40" -> "Sai VIETQR_CLIENT_ID hoặc VIETQR_API_KEY.";
-            case "41" -> "Hết lượt gọi miễn phí hôm nay hoặc vượt giới hạn VietQR API.";
+            case "41", "44" -> "Hết lượt tra cứu miễn phí VietQR — bạn hãy tự nhập tên chủ thẻ bên dưới.";
             default -> (desc != null && !desc.isBlank())
                     ? "VietQR báo lỗi (" + code + "): " + desc
                     : "Không thể xác thực số tài khoản (" + code + ").";

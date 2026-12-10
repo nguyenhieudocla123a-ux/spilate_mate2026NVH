@@ -3,6 +3,7 @@ package com.splitmate.backend.controller;
 import com.splitmate.backend.entity.*;
 import com.splitmate.backend.repository.*;
 import com.splitmate.backend.service.ExpenseCalculationService;
+import com.splitmate.backend.websocket.GroupRealtimeHandler;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,7 @@ public class ExpenseController {
     private final ExpenseSplitRepository splitRepo;
     private final ActivityLogRepository activityRepo;
     private final ExpenseCalculationService calcService;
+    private final GroupRealtimeHandler realtimeHandler;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public ExpenseController(
@@ -34,7 +36,8 @@ public class ExpenseController {
             ExpenseRepository expenseRepo,
             ExpenseSplitRepository splitRepo,
             ActivityLogRepository activityRepo,
-            ExpenseCalculationService calcService
+            ExpenseCalculationService calcService,
+            GroupRealtimeHandler realtimeHandler
     ) {
         this.groupRepo = groupRepo;
         this.memberRepo = memberRepo;
@@ -42,6 +45,7 @@ public class ExpenseController {
         this.splitRepo = splitRepo;
         this.activityRepo = activityRepo;
         this.calcService = calcService;
+        this.realtimeHandler = realtimeHandler;
     }
 
     public record SplitShareInput(@NotNull UUID memberId, @NotNull BigDecimal value) {}
@@ -113,7 +117,15 @@ public class ExpenseController {
         if (req.photoUrls() != null) {
             exp.setEventPhotosJson(serializeStringList(req.photoUrls()));
         }
-        return toDetailResponse(expenseRepo.save(exp));
+        ExpenseDetailResponse detail = toDetailResponse(expenseRepo.save(exp));
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "EXPENSE_PHOTOS_UPDATED",
+                exp.getPaidByMember().getDisplayName(),
+                "Ảnh cuộc vui \"" + exp.getTitle() + "\" vừa được cập nhật",
+                Map.of("expenseId", exp.getId())
+        );
+        return detail;
     }
 
     @PostMapping
@@ -163,6 +175,14 @@ public class ExpenseController {
         log.setAction("EXPENSE_CREATED");
         log.setDescription(payer.getDisplayName() + " đã thêm \"" + req.title() + "\" (" + req.totalAmount().toPlainString() + "đ)");
         activityRepo.save(log);
+
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "EXPENSE_CREATED",
+                payer.getDisplayName(),
+                payer.getDisplayName() + " vừa thêm bill \"" + req.title() + "\"",
+                Map.of("expenseId", saved.getId(), "totalAmount", saved.getTotalAmount())
+        );
 
         return saved;
     }

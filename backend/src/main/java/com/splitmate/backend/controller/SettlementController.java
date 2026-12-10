@@ -8,6 +8,7 @@ import com.splitmate.backend.repository.ActivityLogRepository;
 import com.splitmate.backend.repository.ExpenseGroupRepository;
 import com.splitmate.backend.repository.GroupMemberRepository;
 import com.splitmate.backend.repository.SettlementRepository;
+import com.splitmate.backend.websocket.GroupRealtimeHandler;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
@@ -17,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -27,17 +29,20 @@ public class SettlementController {
     private final GroupMemberRepository memberRepo;
     private final SettlementRepository settlementRepo;
     private final ActivityLogRepository activityRepo;
+    private final GroupRealtimeHandler realtimeHandler;
 
     public SettlementController(
             ExpenseGroupRepository groupRepo,
             GroupMemberRepository memberRepo,
             SettlementRepository settlementRepo,
-            ActivityLogRepository activityRepo
+            ActivityLogRepository activityRepo,
+            GroupRealtimeHandler realtimeHandler
     ) {
         this.groupRepo = groupRepo;
         this.memberRepo = memberRepo;
         this.settlementRepo = settlementRepo;
         this.activityRepo = activityRepo;
+        this.realtimeHandler = realtimeHandler;
     }
 
     public record CreateSettlementRequest(
@@ -78,6 +83,14 @@ public class SettlementController {
         log.setDescription(from.getDisplayName() + " đã chuyển " + req.amount().toPlainString() + "đ cho " + to.getDisplayName());
         activityRepo.save(log);
 
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "SETTLEMENT_UPDATED",
+                from.getDisplayName(),
+                from.getDisplayName() + " đã thanh toán cho " + to.getDisplayName(),
+                Map.of("settlementId", saved.getId(), "amount", saved.getAmount())
+        );
+
         return saved;
     }
 
@@ -98,6 +111,14 @@ public class SettlementController {
         log.setAction("SETTLEMENT_CONFIRMED");
         log.setDescription(settlement.getToMember().getDisplayName() + " xác nhận đã nhận " + settlement.getAmount().toPlainString() + "đ từ " + settlement.getFromMember().getDisplayName());
         activityRepo.save(log);
+
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "SETTLEMENT_UPDATED",
+                settlement.getToMember().getDisplayName(),
+                settlement.getToMember().getDisplayName() + " đã xác nhận nhận tiền từ " + settlement.getFromMember().getDisplayName(),
+                Map.of("settlementId", saved.getId(), "amount", saved.getAmount())
+        );
 
         return saved;
     }

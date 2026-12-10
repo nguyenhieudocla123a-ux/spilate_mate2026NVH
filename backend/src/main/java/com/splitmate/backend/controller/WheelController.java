@@ -6,6 +6,7 @@ import com.splitmate.backend.entity.WheelSession;
 import com.splitmate.backend.repository.ExpenseGroupRepository;
 import com.splitmate.backend.repository.GroupMemberRepository;
 import com.splitmate.backend.repository.WheelSessionRepository;
+import com.splitmate.backend.websocket.GroupRealtimeHandler;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -23,15 +25,18 @@ public class WheelController {
     private final ExpenseGroupRepository groupRepo;
     private final GroupMemberRepository memberRepo;
     private final WheelSessionRepository wheelRepo;
+    private final GroupRealtimeHandler realtimeHandler;
 
     public WheelController(
             ExpenseGroupRepository groupRepo,
             GroupMemberRepository memberRepo,
-            WheelSessionRepository wheelRepo
+            WheelSessionRepository wheelRepo,
+            GroupRealtimeHandler realtimeHandler
     ) {
         this.groupRepo = groupRepo;
         this.memberRepo = memberRepo;
         this.wheelRepo = wheelRepo;
+        this.realtimeHandler = realtimeHandler;
     }
 
     public record SaveWheelRequest(
@@ -58,6 +63,14 @@ public class WheelController {
         session.setWinnerMember(winner);
         session.setMode(req.mode());
         session.setAmount(req.amount());
-        return wheelRepo.save(session);
+        WheelSession saved = wheelRepo.save(session);
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "WHEEL_SPIN_RESULT",
+                winner.getDisplayName(),
+                winner.getDisplayName() + " vừa trúng vòng quay (" + req.mode() + ")",
+                Map.of("sessionId", saved.getId(), "winnerName", winner.getDisplayName(), "mode", req.mode().name())
+        );
+        return saved;
     }
 }
