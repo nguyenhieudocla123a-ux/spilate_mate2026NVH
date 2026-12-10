@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Dimensions, Image, ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useAudioPlayer } from 'expo-audio';
 import { useRouter } from 'expo-router';
+import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { playSfx, useSoundEnabled } from '@/services/sound';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Polygon, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
 import Animated, {
   Easing,
@@ -29,15 +30,38 @@ const GROUPS = [
   { id: 'demo-cafe', name: 'Cà phê Sáng', members: ['An', 'Bình', 'Lan', 'Minh', 'Trang'] },
 ];
 
-const SIZE = 304;
+const SCREEN_W = Dimensions.get('window').width;
+const SIZE = Math.min(296, Math.max(240, SCREEN_W - 56));
 const RADIUS = SIZE / 2;
 const WHEEL_R = RADIUS - 16;
 
 type BillMode = '100' | '50' | '0' | 'CUSTOM';
 type MciName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
+const STICKERS = {
+  shibaCash: require('@/assets/images/stickers/shiba-cash.png'),
+  walletCry: require('@/assets/images/stickers/wallet-cry.png'),
+  piggySmash: require('@/assets/images/stickers/piggy-smash.png'),
+  crownVip: require('@/assets/images/stickers/crown-vip.png'),
+  lightningShock: require('@/assets/images/stickers/lightning-shock.png'),
+  cloverAngel: require('@/assets/images/stickers/clover-angel.png'),
+  pirateCat: require('@/assets/images/stickers/pirate-cat.png'),
+  duckBoba: require('@/assets/images/stickers/duck-boba.png'),
+  alienCoin: require('@/assets/images/stickers/alien-coin.png'),
+  shibaDizzy: require('@/assets/images/stickers/shiba-dizzy.png'),
+  capyVip: require('@/assets/images/stickers/capy-vip.png'),
+  ghostBye: require('@/assets/images/stickers/ghost-bye.png'),
+  chickDrumstick: require('@/assets/images/stickers/chick-drumstick.png'),
+  catCalc: require('@/assets/images/stickers/cat-calc.png'),
+  bunnyCool: require('@/assets/images/stickers/bunny-cool.png'),
+  octopusBoba: require('@/assets/images/stickers/octopus-boba.png'),
+  dinoShock: require('@/assets/images/stickers/dino-shock.png'),
+  pandaNoodle: require('@/assets/images/stickers/panda-noodle.png'),
+};
+
 interface WinnerJoke {
-  icon: MciName;
+  sticker: ImageSourcePropType;
+  badgeIcon: MciName;
   color: string;
   tag: string;
   line: string;
@@ -45,52 +69,136 @@ interface WinnerJoke {
 
 const JOKES_FULL: ((name: string) => WinnerJoke)[] = [
   (name) => ({
-    icon: 'crown',
+    sticker: STICKERS.shibaCash,
+    badgeIcon: 'diamond-stone',
     color: '#FFB800',
     tag: 'CHỦ TỊCH LỘ DIỆN',
     line: `${name} ơi, ví dày thế này không bao cả bàn hơi phí!`,
   }),
   (name) => ({
-    icon: 'cash-multiple',
-    color: '#00C896',
+    sticker: STICKERS.capyVip,
+    badgeIcon: 'crown',
+    color: '#7C3AED',
     tag: 'ĐẠI GIA BAO SÂN',
-    line: `Hôm nay ${name} tài trợ toàn bộ chương trình này!`,
+    line: `Chủ tịch ${name} quẹt thẻ đen tài trợ toàn bộ kèo hôm nay!`,
   }),
   (name) => ({
-    icon: 'emoticon-cool-outline',
-    color: '#7C3AED',
-    tag: 'GÁNH TEAM CỰC MẠNH',
-    line: `Cảm ơn ${name} vì bữa ăn ấm no, lần sau nhớ đi tiếp nhé!`,
+    sticker: STICKERS.walletCry,
+    badgeIcon: 'emoticon-cry-outline',
+    color: '#F43F5E',
+    tag: 'VÍ BAY MÀU RỒI',
+    line: `Xin vĩnh biệt ví tiền của ${name}, hẹn tháng sau tái ngộ!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.lightningShock,
+    badgeIcon: 'lightning-bolt',
+    color: '#F59E0B',
+    tag: 'SÉT ĐÁNH NGANG VÍ',
+    line: `Bàn bên cạnh cảm ơn ${name} rất nhiều vì pha chốt đơn huyền thoại!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.shibaDizzy,
+    badgeIcon: 'skull-outline',
+    color: '#EF4444',
+    tag: 'XỈU NGANG TẠI CHỖ',
+    line: `${name} nhìn tổng bill xong quay mòng mòng luôn rồi!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.piggySmash,
+    badgeIcon: 'emoticon-lol-outline',
+    color: '#EC4899',
+    tag: 'ĐẬP HEO KHẨN CẤP',
+    line: `${name} chuẩn bị rút hết tiền heo đất ra quét VietQR nha!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.pandaNoodle,
+    badgeIcon: 'wallet-outline',
+    color: '#0F172A',
+    tag: 'CUỐI THÁNG ĂN MÌ TÔM',
+    line: `Bao xong bữa này ${name} chính thức kết thân với mì ly cả tuần!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.ghostBye,
+    badgeIcon: 'cash-multiple',
+    color: '#0EA5E9',
+    tag: 'TIỀN ƠI Ở LẠI',
+    line: `${name} đứng vẫy tay chào tạm biệt lương tháng này trong nước mắt!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.dinoShock,
+    badgeIcon: 'fire',
+    color: '#00C896',
+    tag: 'HÚ HỒN CHƯA!',
+    line: `${name} làm rớt luôn túi tiền khi thấy kim chỉ trúng tên mình!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.crownVip,
+    badgeIcon: 'diamond-stone',
+    color: '#6D28D9',
+    tag: 'HOÀNG THƯỢNG TRẢ BILL',
+    line: `${name} gật đầu một cái là anh em đỡ mất ngủ cả tuần!`,
   }),
 ];
 
 const JOKES_PARTIAL: ((name: string, pct: string) => WinnerJoke)[] = [
   (name, pct) => ({
-    icon: 'scale-balance',
-    color: '#00B4D8',
-    tag: 'CHIA SẺ GÁNH NẶNG',
-    line: `${name} đỡ hộ anh em ${pct} thôi, nhẹ nhàng tình cảm!`,
+    sticker: STICKERS.catCalc,
+    badgeIcon: 'scale-balance',
+    color: '#F97316',
+    tag: 'TÍNH TOÁN HOA MẮT',
+    line: `${name} gánh đỡ anh em ${pct}, phần còn lại cưa đều nhẹ nhàng!`,
   }),
   (name, pct) => ({
-    icon: 'hand-heart',
-    color: '#FF6B9D',
-    tag: 'NGƯỜI HÙNG THẦM LẶNG',
-    line: `Chốt kèo ${name} gánh ${pct}, phần còn lại cả nhóm cưa đều!`,
+    sticker: STICKERS.octopusBoba,
+    badgeIcon: 'handshake-outline',
+    color: '#00C896',
+    tag: 'CHIA KÈO CHUYÊN NGHIỆP',
+    line: `${name} đỡ ${pct} siêu mượt, vừa đủ tiền nhâm nhi ly trà sữa!`,
+  }),
+  (name, pct) => ({
+    sticker: STICKERS.pirateCat,
+    badgeIcon: 'cash-multiple',
+    color: '#7C3AED',
+    tag: 'GÓP QUỸ KHO BÁU',
+    line: `${name} mở rương góp ${pct} cho cả đội vượt bão cuối tháng!`,
+  }),
+  (name, pct) => ({
+    sticker: STICKERS.chickDrumstick,
+    badgeIcon: 'food-drumstick-outline',
+    color: '#FFB800',
+    tag: 'NO BỤNG ĐỠ VÍ',
+    line: `${name} chịu ${pct} thôi, vừa được gặm đùi gà vừa đỡ xót!`,
   }),
 ];
 
 const JOKES_FREE: ((name: string) => WinnerJoke)[] = [
   (name) => ({
-    icon: 'party-popper',
+    sticker: STICKERS.cloverAngel,
+    badgeIcon: 'clover',
     color: '#00C896',
     tag: 'NHÂN PHẨM VÔ CỰC',
     line: `${name} hôm nay ăn free 100%, anh em nhìn mà học hỏi!`,
   }),
   (name) => ({
-    icon: 'clover',
-    color: '#FFB800',
+    sticker: STICKERS.bunnyCool,
+    badgeIcon: 'emoticon-cool-outline',
+    color: '#7C3AED',
+    tag: 'CHẤT CHƠI ĂN CHÙA',
+    line: `${name} đeo kính râm bước đi không tốn một xu nào!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.duckBoba,
+    badgeIcon: 'party-popper',
+    color: '#0EA5E9',
+    tag: 'CHILL HẾT NẤC',
+    line: `${name} đeo tai nghe hút trà sữa miễn phí, mặc kệ thế sự!`,
+  }),
+  (name) => ({
+    sticker: STICKERS.alienCoin,
+    badgeIcon: 'diamond-stone',
+    color: '#EC4899',
     tag: 'CON CƯNG VŨ TRỤ',
-    line: `Vũ trụ bảo ${name} cất ví đi, hôm nay không tốn một xu!`,
+    line: `Người ngoài hành tinh vừa cấp thẻ bài miễn chi cho ${name}!`,
   }),
 ];
 
@@ -116,34 +224,20 @@ export default function WheelScreen() {
   const [winnerJoke, setWinnerJoke] = useState<WinnerJoke | null>(null);
   const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [spinning, setSpinning] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, toggleSound] = useSoundEnabled();
+  const lastJokeIdxRef = useRef(-1);
 
   const rotation = useSharedValue(0);
   const pointerRot = useSharedValue(0);
   const isSpinningSV = useSharedValue(false);
   const pulse = useSharedValue(1);
 
-  const tickPlayer = useAudioPlayer(require('@/assets/sounds/tick.wav'));
-  const winPlayer = useAudioPlayer(require('@/assets/sounds/win.wav'));
-
   const playTick = () => {
-    if (!soundEnabled) return;
-    try {
-      tickPlayer.seekTo(0);
-      tickPlayer.play();
-    } catch {
-      // Ignore audio errors
-    }
+    playSfx('wheelPeg');
   };
 
   const playWin = () => {
-    if (!soundEnabled) return;
-    try {
-      winPlayer.seekTo(0);
-      winPlayer.play();
-    } catch {
-      // Ignore audio errors
-    }
+    playSfx('wheelWin');
   };
 
   useAnimatedReaction(
@@ -208,12 +302,14 @@ export default function WheelScreen() {
 
   const handleSelectGroup = (groupId: string) => {
     if (spinning) return;
+    playSfx('pop');
     setSelectedGroupId(groupId);
     setWinner(null);
   };
 
   const cycleMemberWeight = (name: string) => {
     if (spinning) return;
+    playSfx('pop');
     Haptics.selectionAsync().catch(() => {});
     setWeights((prev) => {
       const cur = prev[name] || 1;
@@ -236,14 +332,24 @@ export default function WheelScreen() {
     setWinner(hit.name);
 
     const pctLabel = billMode === 'CUSTOM' ? `${customPercent || '0'}%` : `${billMode}%`;
+    const pickNonRepeating = <T,>(arr: T[]): T => {
+      if (arr.length <= 1) return arr[0];
+      let idx = Math.floor(Math.random() * arr.length);
+      if (idx === lastJokeIdxRef.current) {
+        idx = (idx + 1) % arr.length;
+      }
+      lastJokeIdxRef.current = idx;
+      return arr[idx];
+    };
+
     if (billMode === '0') {
-      const fn = JOKES_FREE[Math.floor(Math.random() * JOKES_FREE.length)];
+      const fn = pickNonRepeating(JOKES_FREE);
       setWinnerJoke(fn(hit.name));
     } else if (billMode === '100') {
-      const fn = JOKES_FULL[Math.floor(Math.random() * JOKES_FULL.length)];
+      const fn = pickNonRepeating(JOKES_FULL);
       setWinnerJoke(fn(hit.name));
     } else {
-      const fn = JOKES_PARTIAL[Math.floor(Math.random() * JOKES_PARTIAL.length)];
+      const fn = pickNonRepeating(JOKES_PARTIAL);
       setWinnerJoke(fn(hit.name, pctLabel));
     }
 
@@ -254,6 +360,7 @@ export default function WheelScreen() {
 
   const handleSpin = () => {
     if (spinning) return;
+    playSfx('wheelStart');
     isSpinningSV.value = true;
     setSpinning(true);
     setWinner(null);
@@ -289,17 +396,20 @@ export default function WheelScreen() {
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {/* Gen-Z Header */}
         <View style={styles.header}>
-          <View>
+          <View style={styles.headerTitleCol}>
             <View style={styles.kickerPill}>
               <Ionicons name="sparkles" size={12} color={Theme.champagne600} />
               <Text style={styles.kickerText}>VÒNG QUAY MAY MẮN</Text>
             </View>
-            <Text style={styles.title}>Ai Bao Kèo Này?</Text>
+            <Text style={styles.title} numberOfLines={1}>
+              Ai Bao Kèo Này?
+            </Text>
           </View>
           <View style={styles.headerActions}>
             <Pressable
+              sfx="none"
               style={({ pressed }) => [styles.resetBtn, pressed && styles.pressed]}
-              onPress={() => setSoundEnabled((s) => !s)}
+              onPress={toggleSound}
             >
               <Ionicons
                 name={soundEnabled ? 'volume-high' : 'volume-mute'}
@@ -361,6 +471,7 @@ export default function WheelScreen() {
             ).map(([k, label]) => (
               <Pressable
                 key={k}
+                sfx="pop"
                 style={[styles.segBtn, billMode === k && styles.segBtnActive]}
                 onPress={() => setBillMode(k)}
               >
@@ -529,12 +640,21 @@ export default function WheelScreen() {
       <Modal visible={showWinnerModal} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
           <Animated.View entering={ZoomIn.springify()} style={[styles.winnerCard, cardShadow]}>
-            <View style={[styles.trophyCircle, { backgroundColor: winnerJoke?.color || Theme.warning }]}>
-              <MaterialCommunityIcons
-                name={winnerJoke?.icon || 'trophy'}
-                size={40}
-                color="#FFFFFF"
-              />
+            <View style={styles.trophyWrap}>
+              <View style={[styles.stickerHalo, { borderColor: winnerJoke?.color || Theme.warning }]}>
+                <Image
+                  source={winnerJoke?.sticker || STICKERS.shibaCash}
+                  style={styles.stickerImg}
+                  resizeMode="contain"
+                />
+              </View>
+              <View style={[styles.jokeMiniBadge, { backgroundColor: winnerJoke?.color || Theme.warning }]}>
+                <MaterialCommunityIcons
+                  name={winnerJoke?.badgeIcon || 'fire'}
+                  size={15}
+                  color="#FFFFFF"
+                />
+              </View>
             </View>
             <View style={styles.winnerBadge}>
               <Text style={styles.winnerBadgeText}>{winnerJoke?.tag || 'CHỐT ĐƠN THÀNH CÔNG!'}</Text>
@@ -571,7 +691,8 @@ export default function WheelScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Theme.background },
   content: { padding: 16, gap: 14, paddingBottom: 108 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  headerTitleCol: { flex: 1, minWidth: 0 },
   kickerPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -584,7 +705,7 @@ const styles = StyleSheet.create({
   },
   kickerText: { fontSize: 10, fontWeight: '900', color: Theme.champagne600, letterSpacing: 0.8 },
   title: { fontSize: 24, fontWeight: '900', color: Theme.text, marginTop: 4 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
   resetBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -618,9 +739,10 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cardLabel: { fontSize: 13, fontWeight: '800', color: Theme.text },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  cardLabel: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '800', color: Theme.text },
   stakeBadge: {
+    flexShrink: 0,
     backgroundColor: Theme.primaryLight,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -739,13 +861,34 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: Theme.warning,
   },
-  trophyCircle: {
-    width: 78,
-    height: 78,
-    borderRadius: 26,
-    backgroundColor: Theme.warning,
-    borderBottomWidth: 4,
-    borderBottomColor: '#D97706',
+  trophyWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickerHalo: {
+    width: 118,
+    height: 118,
+    borderRadius: 36,
+    backgroundColor: Theme.background,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+  },
+  stickerImg: {
+    width: 102,
+    height: 102,
+  },
+  jokeMiniBadge: {
+    position: 'absolute',
+    right: -6,
+    bottom: -4,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },

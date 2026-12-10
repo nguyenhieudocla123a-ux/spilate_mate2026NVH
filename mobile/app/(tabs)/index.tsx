@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { playSfx } from '@/services/sound';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, {
   FadeInDown,
@@ -21,6 +22,7 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { DraggableFab } from '@/components/DraggableFab';
+import { UserAvatar } from '@/components/UserAvatar';
 import { useAuth } from '@/context/AuthContext';
 import { api, GroupDto } from '@/services/api';
 import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
@@ -118,6 +120,7 @@ export default function GroupsScreen() {
 
   const handleCreateGroup = async () => {
     if (!newName.trim()) return;
+    playSfx('success');
     const created: GroupDto & { memberCount: number; balance: number } = {
       id: `local-${Date.now()}`,
       name: newName.trim(),
@@ -156,15 +159,25 @@ export default function GroupsScreen() {
       >
         {/* Top Greeting Bar */}
         <View style={styles.topBar}>
-          <View style={styles.userPill}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{(user?.name || 'A')[0]}</Text>
+          <Pressable
+            sfx="pop"
+            style={styles.userPill}
+            onPress={() => router.push('/(tabs)/settings')}
+          >
+            <UserAvatar
+              name={user?.name || 'Nguyễn Văn An'}
+              avatarUrl={user?.avatarUrl}
+              size={44}
+              radius={16}
+              fontSize={18}
+            />
+            <View style={styles.helloTextWrap}>
+              <Text style={styles.helloSub}>{user?.bio ? user.bio : 'Xin chào'}</Text>
+              <Text style={styles.helloName} numberOfLines={1}>
+                {user?.name || 'Nguyễn Văn An'}
+              </Text>
             </View>
-            <View>
-              <Text style={styles.helloSub}>Xin chào</Text>
-              <Text style={styles.helloName}>{user?.name || 'Nguyễn Văn An'}</Text>
-            </View>
-          </View>
+          </Pressable>
           <Pressable
             style={({ pressed }) => [styles.bankQuickBtn, pressed && styles.pressed]}
             onPress={() => router.push('/(tabs)/bank')}
@@ -212,7 +225,9 @@ export default function GroupsScreen() {
                   <Text style={styles.subLabel}>Được nhận</Text>
                   <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.7)" />
                 </View>
-                <Text style={[styles.subAmount, styles.tabular]}>+{formatVnd(totals.receivable)}</Text>
+                <Text style={[styles.subAmount, styles.tabular]} numberOfLines={1} adjustsFontSizeToFit>
+                  +{formatVnd(totals.receivable)}
+                </Text>
               </Pressable>
 
               <Pressable
@@ -221,10 +236,12 @@ export default function GroupsScreen() {
               >
                 <View style={styles.subTileTop}>
                   <View style={[styles.subDot, { backgroundColor: '#FDA4AF' }]} />
-                  <Text style={styles.subLabel}>Đang nợ</Text>
+                  <Text style={styles.subLabel} numberOfLines={1}>Đang nợ</Text>
                   <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.7)" />
                 </View>
-                <Text style={[styles.subAmount, styles.tabular]}>-{formatVnd(totals.debt)}</Text>
+                <Text style={[styles.subAmount, styles.tabular]} numberOfLines={1} adjustsFontSizeToFit>
+                  -{formatVnd(totals.debt)}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -288,6 +305,8 @@ export default function GroupsScreen() {
                       styles.tabular,
                       { color: g.balance >= 0 ? Theme.success : Theme.error },
                     ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
                   >
                     {g.balance >= 0 ? '+' : ''}
                     {formatVnd(g.balance)}
@@ -353,11 +372,13 @@ export default function GroupsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Theme.background },
   content: { padding: 16, gap: 16, paddingBottom: 108 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  userPill: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
+  userPill: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  helloTextWrap: { flex: 1, minWidth: 0 },
   avatar: {
     width: 44,
     height: 44,
+    flexShrink: 0,
     borderRadius: 16,
     backgroundColor: Theme.cardDark,
     alignItems: 'center',
@@ -369,6 +390,7 @@ const styles = StyleSheet.create({
   bankQuickBtn: {
     width: 42,
     height: 42,
+    flexShrink: 0,
     borderRadius: 14,
     backgroundColor: Theme.card,
     borderWidth: 2,
@@ -397,6 +419,7 @@ const styles = StyleSheet.create({
   heroSplitRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
   heroSubTile: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: 'rgba(255,255,255,0.16)',
     borderRadius: 16,
     padding: 12,
@@ -418,8 +441,8 @@ const styles = StyleSheet.create({
   filterPillActive: { backgroundColor: Theme.cardDark, borderColor: Theme.cardDark },
   filterText: { fontSize: 12, fontWeight: '700', color: Theme.textMuted },
   filterTextActive: { color: '#FFFFFF' },
-  bentoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  bentoTileWrap: { width: '48.3%' },
+  bentoGrid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5 },
+  bentoTileWrap: { width: '50%', paddingHorizontal: 5, marginBottom: 10 },
   bentoGroupCard: {
     backgroundColor: Theme.card,
     borderRadius: 22,
@@ -427,6 +450,7 @@ const styles = StyleSheet.create({
     borderColor: Theme.border,
     padding: 14,
     gap: 10,
+    overflow: 'hidden',
   },
   bentoTileTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   tileIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

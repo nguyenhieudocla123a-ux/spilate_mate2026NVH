@@ -1,38 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Image, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { playSfx } from '@/services/sound';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '@/context/AuthContext';
-import { api, ExpenseDto, SimplifiedDebtDto } from '@/services/api';
-import { cardShadow, formatVnd, Theme } from '@/constants/Theme';
-
-const DEMO_EXPENSES: ExpenseDto[] = [
-  {
-    id: 'e1',
-    title: 'Lẩu gà lá é',
-    totalAmount: 550000,
-    splitType: 'ITEMIZED',
-    receiptUrl: 'https://example.com/bill.jpg',
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'e2',
-    title: 'Vé xe khứ hồi',
-    totalAmount: 1200000,
-    splitType: 'EQUAL',
-    receiptUrl: 'https://example.com/bus.jpg',
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'e3',
-    title: 'Cà phê Túi Mơ To',
-    totalAmount: 240000,
-    splitType: 'WHEEL',
-    createdAt: new Date().toISOString(),
-  },
-];
+import { api, SimplifiedDebtDto } from '@/services/api';
+import { DEMO_GROUP_EVENTS, GroupEventItem, SPLIT_TYPE_LABELS } from '@/constants/DemoEvents';
+import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
 
 const DEMO_DEBTS: SimplifiedDebtDto[] = [
   {
@@ -57,19 +36,49 @@ const DEMO_DEBTS: SimplifiedDebtDto[] = [
   },
 ];
 
+const MEMBERS_PREVIEW = ['An', 'Bình', 'Cường', 'Dũng'];
+
 export default function GroupDetailScreen() {
+  const router = useRouter();
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const { token } = useAuth();
   const [tab, setTab] = useState<'expenses' | 'debts'>('expenses');
-  const [expenses, setExpenses] = useState<ExpenseDto[]>(DEMO_EXPENSES);
+  const [events, setEvents] = useState<GroupEventItem[]>(DEMO_GROUP_EVENTS);
   const [debts, setDebts] = useState<SimplifiedDebtDto[]>(DEMO_DEBTS);
   const [selectedDebt, setSelectedDebt] = useState<SimplifiedDebtDto | null>(null);
 
   useEffect(() => {
     if (!token || token === 'demo-token' || !id) return;
-    api.listExpenses(token, id).then(setExpenses).catch(() => {});
+    api
+      .listExpenses(token, id)
+      .then((list) => {
+        if (list.length > 0) {
+          setEvents(
+            list.map((e) => ({
+              id: e.id,
+              groupId: id,
+              title: e.title,
+              totalAmount: e.totalAmount,
+              splitType: e.splitType,
+              paidByName: e.paidByMember?.displayName || 'Thành viên',
+              dateLabel: new Date(e.createdAt).toLocaleDateString('vi-VN'),
+              location: e.location || 'Chưa gắn địa điểm',
+              note: e.note || '',
+              receiptUrl: e.receiptUrl,
+              photoUrls: [],
+              splits: [],
+            }))
+          );
+        }
+      })
+      .catch(() => {});
     api.getSimplifiedDebts(token, id).then(setDebts).catch(() => {});
   }, [id, token]);
+
+  const totalSpent = useMemo(
+    () => events.reduce((sum, ev) => sum + ev.totalAmount, 0),
+    [events]
+  );
 
   const handleMarkPaid = async () => {
     if (!selectedDebt) return;
@@ -85,77 +94,211 @@ export default function GroupDetailScreen() {
         // Ignore in demo
       }
     }
+    playSfx('success');
     setDebts((prev) => prev.filter((d) => d !== selectedDebt));
     setSelectedDebt(null);
   };
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen options={{ title: name || 'Chi tiết nhóm' }} />
-
-      {/* Segmented Tabs */}
-      <View style={styles.tabBar}>
-        <Pressable
-          style={[styles.tabBtn, tab === 'expenses' && styles.tabBtnActive]}
-          onPress={() => setTab('expenses')}
-        >
-          <Text style={[styles.tabText, tab === 'expenses' && styles.tabTextActive]}>
-            Chi tiêu ({expenses.length})
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tabBtn, tab === 'debts' && styles.tabBtnActive]}
-          onPress={() => setTab('debts')}
-        >
-          <Text style={[styles.tabText, tab === 'debts' && styles.tabTextActive]}>
-            Thanh toán ({debts.length})
-          </Text>
-        </Pressable>
-      </View>
+      <Stack.Screen
+        options={{
+          title: name || 'Chi tiết nhóm',
+          headerStyle: { backgroundColor: Theme.background },
+          headerShadowVisible: false,
+          headerTitleStyle: { fontWeight: '900', color: Theme.text },
+        }}
+      />
 
       <ScrollView contentContainerStyle={styles.content}>
-        {tab === 'expenses' ? (
-          expenses.map((exp) => (
-            <View key={exp.id} style={[styles.card, cardShadow]}>
-              <View style={styles.rowBetween}>
-                <View style={styles.expLeft}>
-                  <View style={styles.iconBadge}>
-                    <Ionicons
-                      name={exp.splitType === 'WHEEL' ? 'aperture-outline' : 'receipt-outline'}
-                      size={18}
-                      color={Theme.primary}
-                    />
-                  </View>
-                  <View>
-                    <Text style={styles.expTitle}>{exp.title}</Text>
-                    <Text style={styles.expMeta}>Chia {exp.splitType}</Text>
-                  </View>
-                </View>
-                <Text style={[styles.expAmount, styles.tabular]}>{formatVnd(exp.totalAmount)}</Text>
+        {/* Group Summary Hero */}
+        <Animated.View entering={FadeInDown.duration(280).springify()} style={[styles.heroWrap, cardShadow]}>
+          <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+            <Defs>
+              <LinearGradient id="grpHero" x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0%" stopColor="#7C3AED" />
+                <Stop offset="100%" stopColor="#00A87E" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" rx={24} fill="url(#grpHero)" />
+            <Circle cx="90%" cy="15%" r="54" fill="#FFFFFF" fillOpacity="0.1" />
+          </Svg>
+
+          <View style={styles.heroInner}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.heroKicker}>TỔNG CHI TIÊU CẢ NHÓM</Text>
+              <View style={styles.countPill}>
+                <Text style={styles.countPillText}>{events.length} cuộc vui</Text>
               </View>
-              {exp.receiptUrl ? (
-                <View style={styles.receiptRow}>
-                  <Ionicons name="attach-outline" size={14} color={Theme.teal} />
-                  <Text style={styles.receiptBadge}>Có ảnh hóa đơn đối chiếu</Text>
-                </View>
-              ) : null}
             </View>
-          ))
+            <Text style={[styles.heroTotal, styles.tabular]}>{formatVnd(totalSpent)}</Text>
+
+            <View style={styles.memberBar}>
+              <View style={styles.avatarStack}>
+                {MEMBERS_PREVIEW.map((m, i) => (
+                  <View
+                    key={m}
+                    style={[
+                      styles.miniAvatar,
+                      {
+                        backgroundColor: LUXE_SLICE_COLORS[i % LUXE_SLICE_COLORS.length],
+                        marginLeft: i === 0 ? 0 : -8,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.miniAvatarText}>{m[0]}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.memberNamesText} numberOfLines={1}>
+                {MEMBERS_PREVIEW.join(', ')}
+              </Text>
+            </View>
+          </View>
+        </Animated.View>
+
+        {/* Segmented Tabs */}
+        <View style={styles.tabBar}>
+          <Pressable
+            style={[styles.tabBtn, tab === 'expenses' && styles.tabBtnActive]}
+            onPress={() => setTab('expenses')}
+          >
+            <Text style={[styles.tabText, tab === 'expenses' && styles.tabTextActive]}>
+              Các cuộc vui ({events.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.tabBtn, tab === 'debts' && styles.tabBtnActive]}
+            onPress={() => setTab('debts')}
+          >
+            <Text style={[styles.tabText, tab === 'debts' && styles.tabTextActive]}>
+              Thanh toán ({debts.length})
+            </Text>
+          </Pressable>
+        </View>
+
+        {tab === 'expenses' ? (
+          <View style={styles.eventList}>
+            {events.map((ev, idx) => {
+              const allThumbs = [
+                ...(ev.receiptUrl ? [{ uri: ev.receiptUrl, isBill: true }] : []),
+                ...ev.photoUrls.map((u) => ({ uri: u, isBill: false })),
+              ];
+              return (
+                <Animated.View
+                  key={ev.id}
+                  entering={FadeInDown.delay(idx * 60).duration(280).springify()}
+                >
+                  <Pressable
+                    style={({ pressed }) => [styles.card, cardShadow, pressed && styles.pressed]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/group/event/[eventId]',
+                        params: { eventId: ev.id, groupId: id || 'demo-dalat' },
+                      })
+                    }
+                  >
+                    {/* Top Row: Icon + Title + Amount */}
+                    <View style={styles.rowBetween}>
+                      <View style={styles.expLeft}>
+                        <View
+                          style={[
+                            styles.iconBadge,
+                            {
+                              backgroundColor:
+                                ev.splitType === 'WHEEL' ? '#FEF3C7' : Theme.primaryLight,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name={ev.splitType === 'WHEEL' ? 'aperture' : 'restaurant'}
+                            size={19}
+                            color={ev.splitType === 'WHEEL' ? '#D97706' : Theme.primaryDark}
+                          />
+                        </View>
+                        <View style={styles.titleWrap}>
+                          <Text style={styles.expTitle} numberOfLines={1}>
+                            {ev.title}
+                          </Text>
+                          <Text style={styles.expMeta} numberOfLines={1}>
+                            {ev.paidByName} ứng trước • {ev.dateLabel}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={styles.amountCol}>
+                        <Text style={[styles.expAmount, styles.tabular]}>
+                          {formatVnd(ev.totalAmount)}
+                        </Text>
+                        <View style={styles.splitTag}>
+                          <Text style={styles.splitTagText}>{SPLIT_TYPE_LABELS[ev.splitType]}</Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Location snippet */}
+                    {ev.location ? (
+                      <View style={styles.locRow}>
+                        <Ionicons name="location-outline" size={13} color={Theme.textMuted} />
+                        <Text style={styles.locText} numberOfLines={1}>
+                          {ev.location}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {/* Photo Thumbnails Strip */}
+                    {allThumbs.length > 0 ? (
+                      <View style={styles.thumbStrip}>
+                        {allThumbs.slice(0, 3).map((th, tIdx) => (
+                          <View key={tIdx} style={styles.thumbBox}>
+                            <Image source={{ uri: th.uri }} style={styles.thumbImg} />
+                            {th.isBill && (
+                              <View style={styles.billMiniBadge}>
+                                <Text style={styles.billMiniText}>Bill</Text>
+                              </View>
+                            )}
+                          </View>
+                        ))}
+                        <View style={styles.detailHintWrap}>
+                          <Text style={styles.detailHintText} numberOfLines={1}>
+                            Chi tiết ({allThumbs.length} ảnh)
+                          </Text>
+                          <Ionicons name="chevron-forward" size={14} color={Theme.champagne600} />
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={styles.footerLinkRow}>
+                        <Text style={styles.detailHintText}>Xem chi tiết chia tiền</Text>
+                        <Ionicons name="chevron-forward" size={14} color={Theme.champagne600} />
+                      </View>
+                    )}
+                  </Pressable>
+                </Animated.View>
+              );
+            })}
+          </View>
         ) : (
           <View style={styles.debtList}>
             {debts.length === 0 ? (
               <View style={[styles.card, cardShadow, styles.emptyBox]}>
-                <Ionicons name="checkmark-done-circle" size={36} color={Theme.success} />
+                <Ionicons name="checkmark-done-circle" size={40} color={Theme.success} />
                 <Text style={styles.emptyText}>Cả nhóm đã thanh toán xong hết!</Text>
               </View>
             ) : (
               debts.map((d, idx) => (
-                <View key={idx} style={[styles.card, cardShadow]}>
+                <Animated.View
+                  key={idx}
+                  entering={FadeInDown.delay(idx * 60).duration(260).springify()}
+                  style={[styles.card, cardShadow]}
+                >
                   <View style={styles.rowBetween}>
                     <View style={styles.routeRow}>
-                      <Text style={styles.debtRoute}>{d.fromName}</Text>
+                      <Text style={styles.debtRoute} numberOfLines={1}>
+                        {d.fromName}
+                      </Text>
                       <Ionicons name="arrow-forward" size={16} color={Theme.textMuted} />
-                      <Text style={styles.debtRoute}>{d.toName}</Text>
+                      <Text style={styles.debtRoute} numberOfLines={1}>
+                        {d.toName}
+                      </Text>
                     </View>
                     <Text style={[styles.debtAmount, styles.tabular]}>{formatVnd(d.amount)}</Text>
                   </View>
@@ -163,10 +306,10 @@ export default function GroupDetailScreen() {
                     style={({ pressed }) => [styles.qrBtn, pressed && styles.pressed]}
                     onPress={() => setSelectedDebt(d)}
                   >
-                    <Ionicons name="qr-code-outline" size={16} color="#FFFFFF" />
+                    <Ionicons name="qr-code-outline" size={16} color={Theme.champagne300} />
                     <Text style={styles.qrBtnText}>Quét VietQR trả ngay</Text>
                   </Pressable>
-                </View>
+                </Animated.View>
               ))
             )}
           </View>
@@ -174,9 +317,9 @@ export default function GroupDetailScreen() {
       </ScrollView>
 
       {/* VietQR Modal */}
-      <Modal visible={!!selectedDebt} transparent animationType="slide">
+      <Modal visible={!!selectedDebt} transparent animationType="fade">
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, cardShadow]}>
+          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
             <Text style={styles.modalTitle}>Chuyển khoản VietQR</Text>
             {selectedDebt ? (
               <>
@@ -191,7 +334,7 @@ export default function GroupDetailScreen() {
                 </View>
                 <View style={styles.bankPill}>
                   <Ionicons name="business-outline" size={14} color={Theme.trustBlue} />
-                  <Text style={styles.qrMeta}>
+                  <Text style={styles.qrMeta} numberOfLines={1}>
                     {selectedDebt.toName} • {selectedDebt.toBankShortName || 'Ngân hàng'} •{' '}
                     {selectedDebt.toBankAccountNo || 'Chưa có STK'}
                   </Text>
@@ -211,7 +354,7 @@ export default function GroupDetailScreen() {
                 </View>
               </>
             ) : null}
-          </View>
+          </Animated.View>
         </View>
       </Modal>
     </SafeAreaView>
@@ -220,84 +363,161 @@ export default function GroupDetailScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Theme.background },
-  tabBar: {
-    flexDirection: 'row',
-    margin: 16,
-    marginBottom: 8,
-    padding: 4,
-    backgroundColor: Theme.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Theme.border,
+  content: { padding: 16, gap: 14, paddingBottom: 32 },
+  heroWrap: { borderRadius: 24, overflow: 'hidden' },
+  heroInner: { padding: 18, gap: 8 },
+  heroKicker: { fontSize: 11, fontWeight: '800', color: 'rgba(255,255,255,0.8)', letterSpacing: 0.8 },
+  countPill: {
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
   },
-  tabBtn: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 9 },
-  tabBtnActive: { backgroundColor: Theme.cardDark },
-  tabText: { fontSize: 13, fontWeight: '600', color: Theme.textMuted },
-  tabTextActive: { color: '#FFFFFF' },
-  content: { padding: 16, paddingTop: 8, gap: 10 },
-  card: {
-    backgroundColor: Theme.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: Theme.border,
-    padding: 14,
-    gap: 10,
-  },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  expLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  iconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: Theme.primaryLight,
+  countPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  heroTotal: { fontSize: 28, fontWeight: '900', color: '#FFFFFF' },
+  memberBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
+  avatarStack: { flexDirection: 'row', alignItems: 'center' },
+  miniAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  expTitle: { fontSize: 15, fontWeight: '700', color: Theme.text },
-  expAmount: { fontSize: 15, fontWeight: '700', color: Theme.primary },
-  expMeta: { fontSize: 12, color: Theme.textMuted, marginTop: 1 },
-  tabular: { fontVariant: ['tabular-nums'] },
-  receiptRow: {
+  miniAvatarText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  memberNamesText: { flex: 1, color: 'rgba(255,255,255,0.9)', fontSize: 12, fontWeight: '600' },
+  tabBar: {
+    flexDirection: 'row',
+    padding: 4,
+    backgroundColor: Theme.card,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: Theme.border,
+  },
+  tabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 12 },
+  tabBtnActive: { backgroundColor: Theme.cardDark },
+  tabText: { fontSize: 13, fontWeight: '800', color: Theme.textMuted },
+  tabTextActive: { color: '#FFFFFF' },
+  eventList: { gap: 12 },
+  card: {
+    backgroundColor: Theme.card,
+    borderRadius: 22,
+    borderWidth: 2,
+    borderColor: Theme.border,
+    padding: 14,
+    gap: 10,
+    overflow: 'hidden',
+  },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
+  expLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  titleWrap: { flex: 1, minWidth: 0 },
+  iconBadge: {
+    width: 42,
+    height: 42,
+    flexShrink: 0,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expTitle: { fontSize: 15, fontWeight: '800', color: Theme.text },
+  expMeta: { fontSize: 12, color: Theme.textMuted, marginTop: 2, fontWeight: '600' },
+  amountCol: { alignItems: 'flex-end', flexShrink: 0, gap: 4 },
+  expAmount: { fontSize: 15, fontWeight: '900', color: Theme.primaryDark },
+  splitTag: {
+    backgroundColor: Theme.champagne100,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 99,
+  },
+  splitTagText: { fontSize: 10, fontWeight: '800', color: Theme.champagne600 },
+  locRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  locText: { flex: 1, fontSize: 12, color: Theme.textMuted, fontWeight: '500' },
+  thumbStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 8,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: Theme.border,
+  },
+  thumbBox: {
+    width: 46,
+    height: 46,
+    flexShrink: 0,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: Theme.background,
+    borderWidth: 1,
+    borderColor: Theme.border,
+  },
+  thumbImg: { width: '100%', height: '100%' },
+  billMiniBadge: {
+    position: 'absolute',
+    bottom: 2,
+    left: 2,
+    right: 2,
+    backgroundColor: 'rgba(18,19,22,0.75)',
+    borderRadius: 4,
+    alignItems: 'center',
+    paddingVertical: 1,
+  },
+  billMiniText: { color: '#FDE047', fontSize: 9, fontWeight: '900' },
+  detailHintWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 2,
+  },
+  footerLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 2,
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: Theme.border,
   },
-  receiptBadge: { fontSize: 12, color: Theme.teal, fontWeight: '600' },
+  detailHintText: { flexShrink: 1, fontSize: 12, fontWeight: '800', color: Theme.champagne600 },
+  tabular: { fontVariant: ['tabular-nums'] },
   debtList: { gap: 10 },
   emptyBox: { alignItems: 'center', paddingVertical: 28, gap: 8 },
-  emptyText: { fontSize: 14, fontWeight: '600', color: Theme.textMuted },
-  routeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  debtRoute: { fontSize: 15, fontWeight: '700', color: Theme.text },
-  debtAmount: { fontSize: 16, fontWeight: '800', color: Theme.primary },
+  emptyText: { fontSize: 14, fontWeight: '700', color: Theme.textMuted },
+  routeRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  debtRoute: { flexShrink: 1, fontSize: 15, fontWeight: '800', color: Theme.text },
+  debtAmount: { flexShrink: 0, fontSize: 16, fontWeight: '900', color: Theme.primaryDark },
   qrBtn: {
     flexDirection: 'row',
     gap: 8,
     backgroundColor: Theme.cardDark,
-    paddingVertical: 11,
-    borderRadius: 12,
+    borderBottomWidth: 3,
+    borderBottomColor: '#5B21B6',
+    paddingVertical: 12,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qrBtnText: { color: Theme.champagne300, fontSize: 13, fontWeight: '700' },
+  qrBtnText: { color: Theme.champagne300, fontSize: 13, fontWeight: '800' },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: 'rgba(30, 27, 75, 0.55)',
     justifyContent: 'center',
     padding: 20,
   },
   modalCard: {
     backgroundColor: Theme.card,
-    borderRadius: 22,
+    borderRadius: 26,
     padding: 22,
     alignItems: 'center',
     gap: 12,
   },
-  modalTitle: { fontSize: 17, fontWeight: '700', color: Theme.text },
-  qrWrapper: { padding: 14, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: Theme.border },
+  modalTitle: { fontSize: 17, fontWeight: '800', color: Theme.text },
+  qrWrapper: { padding: 14, backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 2, borderColor: Theme.border },
   bankPill: {
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -306,18 +526,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 99,
   },
-  qrMeta: { fontSize: 12, color: Theme.text, fontWeight: '600' },
-  qrAmount: { fontSize: 22, fontWeight: '800', color: Theme.primary },
+  qrMeta: { flexShrink: 1, fontSize: 12, color: Theme.text, fontWeight: '700' },
+  qrAmount: { fontSize: 22, fontWeight: '900', color: Theme.primaryDark },
   modalActions: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 4 },
   cancelBtn: {
     flex: 1,
     paddingVertical: 12,
     alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 14,
+    borderWidth: 2,
     borderColor: Theme.border,
   },
-  cancelText: { fontWeight: '600', color: Theme.textMuted },
+  cancelText: { fontWeight: '700', color: Theme.textMuted },
   paidBtn: {
     flex: 2,
     flexDirection: 'row',
@@ -325,9 +545,11 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: Theme.success,
+    borderRadius: 14,
+    backgroundColor: Theme.primary,
+    borderBottomWidth: 3,
+    borderBottomColor: Theme.primaryDark,
   },
-  paidText: { fontWeight: '700', color: '#FFFFFF' },
+  paidText: { fontWeight: '800', color: '#FFFFFF' },
   pressed: { opacity: 0.85 },
 });

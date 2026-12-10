@@ -23,6 +23,9 @@ export interface UserDto {
   bankShortName?: string;
   bankAccountNo?: string;
   bankAccountName?: string;
+  avatarUrl?: string;
+  phoneNumber?: string;
+  bio?: string;
 }
 
 export interface GroupDto {
@@ -56,8 +59,25 @@ export interface ExpenseDto {
   totalAmount: number;
   splitType: 'EQUAL' | 'EXACT' | 'PERCENT' | 'SHARE' | 'ITEMIZED' | 'WHEEL';
   receiptUrl?: string;
+  location?: string;
+  note?: string;
   createdAt: string;
   paidByMember?: GroupMemberDto;
+}
+
+export interface ExpenseDetailDto {
+  id: string;
+  title: string;
+  totalAmount: number;
+  splitType: 'EQUAL' | 'EXACT' | 'PERCENT' | 'SHARE' | 'ITEMIZED' | 'WHEEL';
+  paidByMemberId: string;
+  paidByName: string;
+  receiptUrl?: string;
+  location?: string;
+  note?: string;
+  photoUrls: string[];
+  splits: { memberId: string; memberName: string; amount: number }[];
+  createdAt: string;
 }
 
 export interface ScannedReceiptDto {
@@ -65,6 +85,14 @@ export interface ScannedReceiptDto {
   totalAmount: number;
   extraAmount: number;
   items: { name: string; price: number }[];
+  demoMode: boolean;
+}
+
+export interface BankLookupDto {
+  valid: boolean;
+  accountNumber: string;
+  accountName?: string | null;
+  message: string;
   demoMode: boolean;
 }
 
@@ -102,6 +130,12 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
+  googleLogin: (idToken: string) =>
+    request<{ accessToken: string; user: UserDto }>('/auth/google', null, {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
+    }),
+
   updateBank: (
     token: string,
     userId: string,
@@ -110,6 +144,16 @@ export const api = {
     request<UserDto>(`/users/${userId}/bank`, token, {
       method: 'PUT',
       body: JSON.stringify(bank),
+    }),
+
+  updateProfile: (
+    token: string,
+    userId: string,
+    profile: { name: string; phoneNumber?: string; bio?: string; avatarUrl?: string }
+  ) =>
+    request<UserDto>(`/users/${userId}/profile`, token, {
+      method: 'PUT',
+      body: JSON.stringify(profile),
     }),
 
   listGroups: (token: string) => request<GroupDto[]>('/groups', token),
@@ -125,6 +169,20 @@ export const api = {
 
   listExpenses: (token: string, groupId: string) =>
     request<ExpenseDto[]>(`/groups/${groupId}/expenses`, token),
+
+  getExpenseDetail: (token: string, groupId: string, expenseId: string) =>
+    request<ExpenseDetailDto>(`/groups/${groupId}/expenses/${expenseId}`, token),
+
+  updateExpensePhotos: (
+    token: string,
+    groupId: string,
+    expenseId: string,
+    payload: { receiptUrl?: string; photoUrls?: string[] }
+  ) =>
+    request<ExpenseDetailDto>(`/groups/${groupId}/expenses/${expenseId}/photos`, token, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   createExpense: (token: string, groupId: string, payload: Record<string, unknown>) =>
     request<ExpenseDto>(`/groups/${groupId}/expenses`, token, {
@@ -159,5 +217,11 @@ export const api = {
     request<ScannedReceiptDto>('/ai/scan-receipt', token, {
       method: 'POST',
       body: JSON.stringify({ base64Image, mimeType }),
+    }),
+
+  lookupBankAccount: (token: string | null, bin: string, accountNumber: string) =>
+    request<BankLookupDto>('/banks/lookup', token && token !== 'demo-token' ? token : null, {
+      method: 'POST',
+      body: JSON.stringify({ bin, accountNumber }),
     }),
 };

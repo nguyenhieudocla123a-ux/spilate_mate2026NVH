@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { initSoundEngine } from '@/services/sound';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -25,6 +26,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (loaded) {
+      initSoundEngine();
       SplashScreen.hideAsync();
     }
   }, [loaded]);
@@ -60,6 +62,7 @@ function RootLayoutNav() {
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="group/[id]" options={{ title: 'Chi tiết nhóm', headerBackTitle: 'Nhóm' }} />
+        <Stack.Screen name="group/event/[eventId]" options={{ title: 'Chi tiết cuộc vui', headerBackTitle: 'Quay lại' }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Thanh toán VietQR' }} />
       </Stack>
     </ThemeProvider>
