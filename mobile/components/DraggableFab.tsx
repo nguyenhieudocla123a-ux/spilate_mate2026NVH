@@ -1,5 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { Dimensions, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { playSfx } from '@/services/sound';
 import Animated, {
   FadeIn,
   FadeInDown,
@@ -11,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { SplitMateMascot } from '@/components/SplitMateMascot';
 import { cardShadow, Theme } from '@/constants/Theme';
 
 interface FabAction {
@@ -22,7 +25,7 @@ interface FabAction {
 
 export function DraggableFab({ actions }: { actions: FabAction[] }) {
   const { width, height } = Dimensions.get('window');
-  const FAB_SIZE = 58;
+  const FAB_SIZE = 64;
   const MARGIN = 18;
   const initialX = width - FAB_SIZE - MARGIN;
   const initialY = height - 210;
@@ -65,6 +68,7 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
       },
       onPanResponderRelease: () => {
         if (!startRef.current.moved) {
+          playSfx('pop');
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
           toggleMenu();
           return;
@@ -100,7 +104,7 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
           exiting={FadeOut.duration(140)}
           style={styles.backdrop}
         >
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => toggleMenu(false)} />
+          <Pressable sfx="none" style={StyleSheet.absoluteFill} onPress={() => toggleMenu(false)} />
         </Animated.View>
       ) : null}
 
@@ -137,8 +141,9 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
         ) : null}
 
         <Animated.View style={[styles.fab, cardShadow, fabAnimStyle]} {...panResponder.panHandlers}>
-          <Animated.View style={iconRotStyle}>
-            <Ionicons name="add" size={28} color="#FFFFFF" />
+          <SplitMateMascot mood={open ? 'success' : 'idle'} size={52} />
+          <Animated.View style={[styles.cornerBadge, open && styles.cornerBadgeOpen, iconRotStyle]}>
+            <Ionicons name="add" size={14} color="#FFFFFF" />
           </Animated.View>
         </Animated.View>
       </Animated.View>
@@ -160,25 +165,41 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     left: 0,
-    width: 58,
-    height: 58,
+    width: 64,
+    height: 64,
     zIndex: 50,
   },
   fab: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: Theme.primary,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: Theme.card,
+    borderWidth: 2.5,
+    borderColor: Theme.primary,
     borderBottomWidth: 4,
     borderBottomColor: Theme.primaryDark,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  cornerBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: Theme.primary,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cornerBadgeOpen: {
+    backgroundColor: Theme.champagne600,
+  },
   menuWrap: {
     position: 'absolute',
-    bottom: 68,
+    bottom: 74,
     gap: 10,
     minWidth: 170,
   },

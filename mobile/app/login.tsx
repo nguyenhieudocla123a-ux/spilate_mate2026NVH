@@ -2,15 +2,19 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { GoogleLogo } from '@/components/GoogleLogo';
+import { MascotMood, SplitMateMascot } from '@/components/SplitMateMascot';
+import { playSfx } from '@/services/sound';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -19,37 +23,62 @@ import { cardShadow, Theme } from '@/constants/Theme';
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { signIn, signUp, signInDemo } = useAuth();
+  const { signIn, signUp, signInDemo, signInGoogle } = useAuth();
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [authMood, setAuthMood] = useState<MascotMood>('idle');
+  const [authMsg, setAuthMsg] = useState<string | null>(null);
 
   const handleSubmit = async () => {
     if (!email.trim() || !password.trim() || (isRegister && !name.trim())) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin');
+      setAuthMood('error');
+      setAuthMsg('Vui lòng điền đầy đủ họ tên, email và mật khẩu.');
       return;
     }
     try {
       setLoading(true);
+      setAuthMood('loading');
+      setAuthMsg(isRegister ? 'Matey đang tạo tài khoản mới...' : 'Matey đang xác thực đăng nhập...');
       if (isRegister) {
         await signUp(name.trim(), email.trim(), password);
       } else {
         await signIn(email.trim(), password);
       }
-      router.replace('/(tabs)');
+      setAuthMood('success');
+      setAuthMsg('Đăng nhập thành công! Chờ chút nha...');
+      playSfx('success');
+      setTimeout(() => router.replace('/(tabs)'), 450);
     } catch (e: unknown) {
-      Alert.alert(
-        'Không thể đăng nhập',
-        e instanceof Error ? e.message : 'Kiểm tra lại kết nối hoặc dùng chế độ Demo'
-      );
+      setAuthMood('error');
+      setAuthMsg(e instanceof Error ? e.message : 'Kiểm tra lại kết nối hoặc dùng chế độ Demo');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogle = async () => {
+    try {
+      setLoading(true);
+      setAuthMood('loading');
+      setAuthMsg('Matey đang xác thực với Google...');
+      await signInGoogle();
+      setAuthMood('success');
+      setAuthMsg('Đăng nhập Google thành công!');
+      playSfx('success');
+      setTimeout(() => router.replace('/(tabs)'), 450);
+    } catch (e: unknown) {
+      setAuthMood('error');
+      setAuthMsg(e instanceof Error ? e.message : 'Không đăng nhập được bằng Google');
     } finally {
       setLoading(false);
     }
   };
 
   const handleDemo = () => {
+    playSfx('success');
     signInDemo();
     router.replace('/(tabs)');
   };
@@ -61,12 +90,14 @@ export default function LoginScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        {/* Brand Header */}
+        {/* Brand Header with Expressive Mascot & Wordmark */}
         <View style={styles.brandWrap}>
-          <View style={styles.logoBox}>
-            <Ionicons name="wallet" size={34} color="#FFFFFF" />
-          </View>
-          <Text style={styles.brandTitle}>SplitMate</Text>
+          <SplitMateMascot mood={authMood} size={82} />
+          <Image
+            source={require('@/assets/images/logo-wordmark.png')}
+            style={styles.wordmarkImg}
+            resizeMode="contain"
+          />
           <Text style={styles.brandSub}>Chia tiền nhóm siêu vui • Quét VietQR cái rụp</Text>
         </View>
 
@@ -134,6 +165,26 @@ export default function LoginScreen() {
             </View>
           </View>
 
+          {authMsg ? (
+            <View
+              style={[
+                styles.authFeedbackBox,
+                authMood === 'error' && styles.authFeedbackErr,
+                authMood === 'success' && styles.authFeedbackOk,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.authFeedbackText,
+                  authMood === 'error' && { color: Theme.error },
+                  authMood === 'success' && { color: Theme.primaryDark },
+                ]}
+              >
+                {authMsg}
+              </Text>
+            </View>
+          ) : null}
+
           <Pressable
             style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
             onPress={handleSubmit}
@@ -153,6 +204,15 @@ export default function LoginScreen() {
             <Text style={styles.dividerText}>hoặc</Text>
             <View style={styles.dividerLine} />
           </View>
+
+          <Pressable
+            style={({ pressed }) => [styles.googleBtn, pressed && styles.pressed]}
+            onPress={handleGoogle}
+            disabled={loading}
+          >
+            <GoogleLogo size={20} />
+            <Text style={styles.googleBtnText}>Đăng nhập với Google</Text>
+          </Pressable>
 
           <Pressable
             style={({ pressed }) => [styles.demoBtn, pressed && styles.pressed]}
@@ -183,6 +243,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   brandTitle: { fontSize: 30, fontWeight: '900', color: Theme.text, letterSpacing: -0.5 },
+  wordmarkImg: { width: 210, height: 56 },
   brandSub: { fontSize: 13, color: Theme.textMuted, fontWeight: '600' },
   card: {
     backgroundColor: Theme.card,
@@ -216,6 +277,24 @@ const styles = StyleSheet.create({
     height: 46,
   },
   input: { flex: 1, fontSize: 14, color: Theme.text },
+  authFeedbackBox: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    backgroundColor: Theme.champagne100,
+  },
+  authFeedbackErr: {
+    backgroundColor: '#FEE2E2',
+  },
+  authFeedbackOk: {
+    backgroundColor: Theme.primaryLight,
+  },
+  authFeedbackText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Theme.champagne600,
+    textAlign: 'center',
+  },
   primaryBtn: {
     backgroundColor: Theme.primary,
     borderBottomWidth: 4,
@@ -230,6 +309,18 @@ const styles = StyleSheet.create({
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
   dividerLine: { flex: 1, height: 1, backgroundColor: Theme.border },
   dividerText: { fontSize: 12, color: Theme.textMuted },
+  googleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: Theme.border,
+    backgroundColor: Theme.card,
+  },
+  googleBtnText: { color: Theme.text, fontSize: 14, fontWeight: '700' },
   demoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
