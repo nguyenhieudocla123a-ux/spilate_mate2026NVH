@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
 import { MascotMood } from '@/components/SplitMateMascot';
 import { MascotModal } from '@/components/MascotModal';
 import { playSfx } from '@/services/sound';
@@ -267,7 +268,7 @@ export default function AddExpenseScreen() {
     });
     try {
       const scanned = await api.scanReceipt(
-        token && token !== 'demo-token' ? token : '',
+        token || '',
         receiptBase64,
         'image/jpeg'
       );
@@ -479,7 +480,9 @@ export default function AddExpenseScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['left', 'right']}>
+    <View style={styles.root}>
+      <MintVioletBackdrop subtle />
+      <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* ZONE 1: Hero Total & Quick Group/Camera Bar */}
         <Animated.View entering={FadeInDown.duration(260).springify()} style={[styles.heroCard, cardShadow]}>
@@ -852,7 +855,7 @@ export default function AddExpenseScreen() {
           onPress={handleSave}
         >
           <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
-          <Text style={styles.saveBtnText}>Lưu vào {selectedGroup.name}</Text>
+          <Text style={styles.saveBtnText}>Lưu bill</Text>
         </Pressable>
       </ScrollView>
 
@@ -1086,12 +1089,14 @@ export default function AddExpenseScreen() {
         subtitle={statusModal.subtitle}
         onClose={() => setStatusModal((prev) => ({ ...prev, visible: false }))}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1, backgroundColor: Theme.background },
+  container: { flex: 1, backgroundColor: 'transparent' },
   content: { padding: 16, gap: 12, paddingBottom: 108 },
   heroCard: {
     backgroundColor: Theme.cardDark,

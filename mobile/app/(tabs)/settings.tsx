@@ -93,17 +93,17 @@ export default function SettingsScreen() {
 
     const result = useCamera
       ? await ImagePicker.launchCameraAsync({
-          mediaTypes: ['images'],
-          allowsEditing: true,
-          aspect: [1, 1],
-          quality: 0.8,
-        })
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      })
       : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'],
-          allowsEditing: true,
-          aspect: [1, 1],
-          quality: 0.8,
-        });
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
 
     if (!result.canceled && result.assets?.[0]?.uri) {
       await processAvatarUri(result.assets[0].uri);
@@ -132,7 +132,7 @@ export default function SettingsScreen() {
         title: 'Đang cập nhật hồ sơ...',
         subtitle: `Đang lưu thông tin mới cho ${trimmedName}`,
       });
-      if (token && token !== 'demo-token' && user) {
+      if (token && user) {
         const updated = await api.updateProfile(token, user.id, payload);
         setUser(updated);
       } else if (user) {
@@ -289,7 +289,7 @@ export default function SettingsScreen() {
             <View style={styles.settingTextCol}>
               <Text style={styles.settingLabel}>Chế độ đăng nhập</Text>
               <Text style={styles.settingSub} numberOfLines={1}>
-                {token === 'demo-token' ? 'Chế độ Demo (Offline + AI)' : 'Tài khoản đồng bộ Server'}
+                Tài khoản đã xác thực & đồng bộ Server
               </Text>
             </View>
           </View>

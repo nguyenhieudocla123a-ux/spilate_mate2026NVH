@@ -100,7 +100,7 @@ export default function TabLayout() {
           ...cardShadow,
         },
         tabBarLabelStyle: { fontSize: 9.5, fontWeight: '800', marginTop: 2 },
-        headerStyle: { backgroundColor: Theme.background },
+        headerStyle: { backgroundColor: '#C5F7E6' },
         headerShadowVisible: false,
         headerTitleStyle: { fontWeight: '900', color: Theme.text, fontSize: 20 },
       }}

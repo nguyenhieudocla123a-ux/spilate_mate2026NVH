@@ -105,10 +105,24 @@ async function request<T>(path: string, token: string | null, options: RequestIn
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Không kết nối được server (quá thời gian chờ). Hãy kiểm tra backend Spring Boot ở cổng 8080.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (!res.ok) {
     const text = await res.text();
@@ -134,6 +148,30 @@ export const api = {
     request<{ accessToken: string; user: UserDto }>('/auth/google', null, {
       method: 'POST',
       body: JSON.stringify({ idToken }),
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{
+      message: string;
+      email: string;
+      expiresInSeconds: number;
+      devMode: boolean;
+      devOtp?: string | null;
+    }>('/auth/forgot-password', null, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  verifyResetOtp: (email: string, otp: string) =>
+    request<{ valid: boolean; message: string }>('/auth/verify-otp', null, {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    }),
+
+  resetPassword: (email: string, otp: string, newPassword: string) =>
+    request<{ success: boolean; message: string }>('/auth/reset-password', null, {
+      method: 'POST',
+      body: JSON.stringify({ email, otp, newPassword }),
     }),
 
   updateBank: (
@@ -220,7 +258,7 @@ export const api = {
     }),
 
   lookupBankAccount: (token: string | null, bin: string, accountNumber: string) =>
-    request<BankLookupDto>('/banks/lookup', token && token !== 'demo-token' ? token : null, {
+    request<BankLookupDto>('/banks/lookup', token, {
       method: 'POST',
       body: JSON.stringify({ bin, accountNumber }),
     }),

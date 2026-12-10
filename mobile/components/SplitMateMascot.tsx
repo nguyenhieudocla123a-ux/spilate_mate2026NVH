@@ -60,25 +60,31 @@ export function SplitMateMascot({ mood = 'idle', size = 64 }: SplitMateMascotPro
   }, [mood, frameProgress, haloRotate]);
 
   const spriteSize = mood === 'loading' ? Math.round(size * 0.88) : size;
+  const spriteSizeSv = useSharedValue(spriteSize);
+
+  useEffect(() => {
+    spriteSizeSv.value = spriteSize;
+  }, [spriteSize, spriteSizeSv]);
 
   const sheetAnimStyle = useAnimatedStyle(() => {
     const idx = Math.min(8, Math.max(0, Math.floor(frameProgress.value)));
     const col = idx % 3;
     const row = Math.floor(idx / 3);
+    const s = spriteSizeSv.value;
     return {
       transform: [
-        { translateX: -col * spriteSize },
-        { translateY: -row * spriteSize },
+        { translateX: -col * s },
+        { translateY: -row * s },
       ],
     };
-  }, [spriteSize]);
+  });
 
   const haloAnimStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${haloRotate.value}deg` }],
   }));
 
   return (
-    <View style={[styles.wrap, { width: size, height: size }]}>
+    <View pointerEvents="none" style={[styles.wrap, { width: size, height: size }]}>
       {mood === 'loading' ? (
         <Animated.View style={[StyleSheet.absoluteFill, haloAnimStyle]}>
           <Svg width={size} height={size} viewBox="0 0 100 100">

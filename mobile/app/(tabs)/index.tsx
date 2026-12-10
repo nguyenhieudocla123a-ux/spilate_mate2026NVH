@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   RefreshControl,
@@ -22,9 +22,11 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { DraggableFab } from '@/components/DraggableFab';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useAuth } from '@/context/AuthContext';
 import { api, GroupDto } from '@/services/api';
+import { useGroupRealtime } from '@/services/realtime';
 import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
 
 const DEMO_GROUPS: (GroupDto & { memberCount: number; balance: number })[] = [
@@ -76,8 +78,8 @@ export default function GroupsScreen() {
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
 
-  const loadGroups = async () => {
-    if (!token || token === 'demo-token') return;
+  const loadGroups = useCallback(async () => {
+    if (!token) return;
     try {
       setRefreshing(true);
       const data = await api.listGroups(token);
@@ -89,11 +91,22 @@ export default function GroupsScreen() {
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     loadGroups();
-  }, [token]);
+  }, [loadGroups]);
+
+  const groupIds = useMemo(() => groups.map((g) => g.id), [groups]);
+  const { connected: wsConnected } = useGroupRealtime(groupIds, (ev) => {
+    if (
+      ev.type === 'EXPENSE_CREATED' ||
+      ev.type === 'SETTLEMENT_UPDATED' ||
+      ev.type === 'WHEEL_SPIN_RESULT'
+    ) {
+      loadGroups();
+    }
+  });
 
   const totals = useMemo(() => {
     let receivable = 0;
@@ -130,7 +143,7 @@ export default function GroupsScreen() {
       balance: 0,
     };
 
-    if (token && token !== 'demo-token') {
+    if (token) {
       try {
         const res = await api.createGroup(token, {
           name: newName.trim(),
@@ -151,7 +164,9 @@ export default function GroupsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.root}>
+      <MintVioletBackdrop subtle />
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
@@ -204,8 +219,16 @@ export default function GroupsScreen() {
           <View style={styles.heroContent}>
             <View style={styles.heroTopRow}>
               <Text style={styles.heroLabel}>Số dư ròng của bạn</Text>
-              <View style={styles.heroBadge}>
-                <Text style={styles.heroBadgeText}>{groups.length} nhóm</Text>
+              <View style={styles.heroRightPills}>
+                {wsConnected ? (
+                  <View style={styles.liveBadge}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveBadgeText}>Live</Text>
+                  </View>
+                ) : null}
+                <View style={styles.heroBadge}>
+                  <Text style={styles.heroBadgeText}>{groups.length} nhóm</Text>
+                </View>
               </View>
             </View>
 
@@ -365,12 +388,14 @@ export default function GroupsScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1, backgroundColor: Theme.background },
+  container: { flex: 1, backgroundColor: 'transparent' },
   content: { padding: 16, gap: 16, paddingBottom: 108 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   userPill: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -414,6 +439,18 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 99,
   },
+  heroRightPills: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(16, 185, 129, 0.25)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#6EE7B7' },
+  liveBadgeText: { color: '#ECFDF5', fontSize: 10.5, fontWeight: '800' },
   heroBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   heroNetAmount: { color: '#FFFFFF', fontSize: 28, fontWeight: '900' },
   heroSplitRow: { flexDirection: 'row', gap: 10, marginTop: 2 },

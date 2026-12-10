@@ -1,28 +1,28 @@
 import { Platform } from 'react-native';
 
 export const Theme = {
-  // Gen-Z Playful Pop Palette (High-Contrast Lavender Surface + Crisp White Cards)
-  background: '#E8ECF8',     // Soft Periwinkle/Lavender Canvas (cards pop cleanly)
-  cream: '#DCE2F5',
-  card: '#FFFFFF',
+  // Gen-Z Mint-to-Violet Wave Palette (Matches Nano Banana 3 Mockup)
+  background: '#E3FBF3',     // Soft Mint-Ice Canvas
+  cream: '#D2F5E8',
+  card: 'rgba(255, 255, 255, 0.94)',
   cardDark: '#7C3AED',       // Vibrant Pop Violet for Hero Cards
   ink900: '#1E1B4B',
   ink700: '#312E81',
   text: '#1E1B4B',
-  textMuted: '#4B5563',      // Higher contrast muted text
-  textLight: '#6B7280',
+  textMuted: '#475569',
+  textLight: '#64748B',
   primary: '#00C896',        // Fresh Pop Mint
   primaryMid: '#34D399',
   primaryDark: '#00A87E',
-  primaryLight: '#E6FBF5',
-  primaryBorder: '#A7F3D0',
-  champagne100: '#EDE9FE',   // Lavender Pill
+  primaryLight: '#D4F7EB',
+  primaryBorder: '#99E6CC',
+  champagne100: '#EAE5FC',   // Soft Lavender Pill
   champagne300: '#FDE047',   // Sunny Yellow Highlight
   champagne500: '#FF9500',   // Pop Tangerine
   champagne600: '#7C3AED',   // Pop Violet Icon
   trustBlue: '#00B4D8',
   teal: '#00C896',
-  border: '#D4DCF0',         // Crisp visible border against #E8ECF8
+  border: '#CBEAD9',
   success: '#00A87E',
   error: '#EF4444',
   warning: '#FFB800',

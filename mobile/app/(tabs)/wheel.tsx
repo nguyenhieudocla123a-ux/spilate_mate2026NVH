@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
 import { playSfx, useSoundEnabled } from '@/services/sound';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Polygon, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
 import Animated, {
@@ -21,9 +22,19 @@ import Animated, {
   ZoomIn,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
+import { useAuth } from '@/context/AuthContext';
+import { api, GroupMemberDto } from '@/services/api';
+import { useGroupRealtime } from '@/services/realtime';
 import { cardShadow, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
 
-const GROUPS = [
+type WheelGroupItem = {
+  id: string;
+  name: string;
+  members: string[];
+  memberDtos?: GroupMemberDto[];
+};
+
+const DEMO_WHEEL_GROUPS: WheelGroupItem[] = [
   { id: 'demo-dalat', name: 'Đà Lạt 2026', members: ['An', 'Bình', 'Cường', 'Dũng'] },
   { id: 'demo-nhau', name: 'Team Nhậu T6', members: ['An', 'Bình', 'Cường', 'Dũng', 'Hùng', 'Lan'] },
   { id: 'demo-tro', name: 'Phòng trọ Q7', members: ['An', 'Minh', 'Tuấn'] },
@@ -216,7 +227,9 @@ function slicePath(cx: number, cy: number, r: number, startAngle: number, endAng
 
 export default function WheelScreen() {
   const router = useRouter();
-  const [selectedGroupId, setSelectedGroupId] = useState(GROUPS[0].id);
+  const { token, user } = useAuth();
+  const [wheelGroups, setWheelGroups] = useState<WheelGroupItem[]>(DEMO_WHEEL_GROUPS);
+  const [selectedGroupId, setSelectedGroupId] = useState(DEMO_WHEEL_GROUPS[0].id);
   const [billMode, setBillMode] = useState<BillMode>('100');
   const [customPercent, setCustomPercent] = useState('30');
   const [weights, setWeights] = useState<Record<string, number>>({});
@@ -224,8 +237,39 @@ export default function WheelScreen() {
   const [winnerJoke, setWinnerJoke] = useState<WinnerJoke | null>(null);
   const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [spinning, setSpinning] = useState(false);
+  const [liveSpinBanner, setLiveSpinBanner] = useState<string | null>(null);
   const [soundEnabled, toggleSound] = useSoundEnabled();
   const lastJokeIdxRef = useRef(-1);
+  const isRemoteSpinRef = useRef(false);
+
+  useEffect(() => {
+    if (!token) return;
+    api
+      .listGroups(token)
+      .then(async (list) => {
+        if (list.length === 0) return;
+        const hydrated = await Promise.all(
+          list.map(async (g) => {
+            try {
+              const members = await api.listMembers(token, g.id);
+              return {
+                id: g.id,
+                name: g.name,
+                members: members.length > 0 ? members.map((m) => m.displayName) : ['Thành viên'],
+                memberDtos: members,
+              };
+            } catch {
+              return { id: g.id, name: g.name, members: ['An', 'Bình'] };
+            }
+          })
+        );
+        setWheelGroups(hydrated);
+        setSelectedGroupId((prev) =>
+          hydrated.some((h) => h.id === prev) ? prev : hydrated[0].id
+        );
+      })
+      .catch(() => {});
+  }, [token]);
 
   const rotation = useSharedValue(0);
   const pointerRot = useSharedValue(0);
@@ -264,7 +308,7 @@ export default function WheelScreen() {
     );
   }, [pulse]);
 
-  const selectedGroup = GROUPS.find((g) => g.id === selectedGroupId) || GROUPS[0];
+  const selectedGroup = wheelGroups.find((g) => g.id === selectedGroupId) || wheelGroups[0];
 
   const segments = useMemo(() => {
     const members = selectedGroup.members;
@@ -354,19 +398,36 @@ export default function WheelScreen() {
     }
 
     setShowWinnerModal(true);
+    setLiveSpinBanner(null);
     playWin();
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+
+    // Persist spin result to backend (triggers WHEEL_SPIN_RESULT log/notification) if local user spun on a real group
+    const remote = isRemoteSpinRef.current;
+    isRemoteSpinRef.current = false;
+    if (!remote && token && !selectedGroup.id.startsWith('demo-') && selectedGroup.memberDtos) {
+      const winnerDto = selectedGroup.memberDtos.find((m) => m.displayName === hit.name);
+      if (winnerDto) {
+        const backendMode: 'FULL' | 'HALF' | 'FREE' =
+          billMode === '0' ? 'FREE' : billMode === '50' ? 'HALF' : 'FULL';
+        api
+          .saveWheelSpin(token, selectedGroup.id, {
+            winnerMemberId: winnerDto.id,
+            mode: backendMode,
+          })
+          .catch(() => {});
+      }
+    }
   };
 
-  const handleSpin = () => {
-    if (spinning) return;
+  const runWheelAnimation = (extraTurns: number, stopDeg: number) => {
     playSfx('wheelStart');
     isSpinningSV.value = true;
     setSpinning(true);
     setWinner(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-    const extra = 360 * 6 + Math.floor(Math.random() * 360);
-    const target = rotation.value + extra;
+    const currentBase = Math.ceil(rotation.value / 360) * 360;
+    const target = currentBase + 360 * extraTurns + stopDeg;
     rotation.value = withTiming(
       target,
       { duration: 3800, easing: Easing.out(Easing.cubic) },
@@ -376,6 +437,42 @@ export default function WheelScreen() {
         }
       }
     );
+  };
+
+  const { connected: wsConnected, sendWheelSpinStart } = useGroupRealtime(
+    [selectedGroup.id],
+    (ev) => {
+      if (ev.groupId !== selectedGroup.id) return;
+      if (ev.type === 'WHEEL_SPIN_START' && !spinning) {
+        if (ev.billMode === '100' || ev.billMode === '50' || ev.billMode === '0' || ev.billMode === 'CUSTOM') {
+          setBillMode(ev.billMode);
+        }
+        if (ev.customPercent) {
+          setCustomPercent(ev.customPercent);
+        }
+        setLiveSpinBanner(`${ev.actorName || 'Thành viên'} đang quay vòng quay!`);
+        isRemoteSpinRef.current = true;
+        runWheelAnimation(ev.extraSpins || 6, ev.stopAngleDeg || 0);
+      }
+    }
+  );
+
+  const handleSpin = () => {
+    if (spinning) return;
+    isRemoteSpinRef.current = false;
+    setLiveSpinBanner(null);
+    const extraTurns = 6;
+    const stopAngleDeg = Math.floor(Math.random() * 360);
+    sendWheelSpinStart({
+      groupId: selectedGroup.id,
+      spinnerName: user?.name || 'Thành viên',
+      billMode,
+      customPercent,
+      winnerName: '',
+      extraSpins: extraTurns,
+      stopAngleDeg,
+    });
+    runWheelAnimation(extraTurns, stopAngleDeg);
   };
 
   const activePercent =
@@ -392,14 +489,24 @@ export default function WheelScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.root}>
+      <MintVioletBackdrop subtle />
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {/* Gen-Z Header */}
         <View style={styles.header}>
           <View style={styles.headerTitleCol}>
-            <View style={styles.kickerPill}>
-              <Ionicons name="sparkles" size={12} color={Theme.champagne600} />
-              <Text style={styles.kickerText}>VÒNG QUAY MAY MẮN</Text>
+            <View style={styles.kickerRow}>
+              <View style={styles.kickerPill}>
+                <Ionicons name="sparkles" size={12} color={Theme.champagne600} />
+                <Text style={styles.kickerText}>VÒNG QUAY MAY MẮN</Text>
+              </View>
+              {wsConnected ? (
+                <View style={styles.wsLivePill}>
+                  <View style={styles.wsLiveDot} />
+                  <Text style={styles.wsLiveText}>Live</Text>
+                </View>
+              ) : null}
             </View>
             <Text style={styles.title} numberOfLines={1}>
               Ai Bao Kèo Này?
@@ -430,7 +537,7 @@ export default function WheelScreen() {
         {/* Group Selector Strip */}
         <Animated.View entering={FadeInDown.duration(260).springify()} style={styles.groupStrip}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
-            {GROUPS.map((g) => {
+            {wheelGroups.map((g) => {
               const active = g.id === selectedGroupId;
               return (
                 <Pressable
@@ -450,6 +557,15 @@ export default function WheelScreen() {
             })}
           </ScrollView>
         </Animated.View>
+
+        {liveSpinBanner ? (
+          <View style={styles.liveSpinToast}>
+            <Ionicons name="radio" size={15} color={Theme.cardDark} />
+            <Text style={styles.liveSpinText} numberOfLines={1}>
+              {liveSpinBanner}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Bill Stake Card */}
         <Animated.View entering={FadeInDown.delay(60).duration(280).springify()} style={[styles.card, cardShadow]}>
@@ -684,12 +800,14 @@ export default function WheelScreen() {
           </Animated.View>
         </View>
       </Modal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1, backgroundColor: Theme.background },
+  container: { flex: 1, backgroundColor: 'transparent' },
   content: { padding: 16, gap: 14, paddingBottom: 108 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   headerTitleCol: { flex: 1, minWidth: 0 },
@@ -703,6 +821,30 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 99,
   },
+  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  wsLivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Theme.primaryLight,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  wsLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Theme.primaryDark },
+  wsLiveText: { fontSize: 10, fontWeight: '900', color: Theme.primaryDark },
+  liveSpinToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Theme.champagne100,
+    borderWidth: 1.5,
+    borderColor: '#C4B5FD',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  liveSpinText: { flex: 1, fontSize: 12.5, fontWeight: '800', color: Theme.cardDark },
   kickerText: { fontSize: 10, fontWeight: '900', color: Theme.champagne600, letterSpacing: 0.8 },
   title: { fontSize: 24, fontWeight: '900', color: Theme.text, marginTop: 4 },
   headerActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
