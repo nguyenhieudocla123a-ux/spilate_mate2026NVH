@@ -31,6 +31,13 @@ public class UserController {
             String bankAccountName
     ) {}
 
+    public record UpdateProfileRequest(
+            @NotBlank String name,
+            String phoneNumber,
+            String bio,
+            String avatarUrl
+    ) {}
+
     @GetMapping
     public List<User> listUsers() {
         return userRepository.findAll();
@@ -55,6 +62,17 @@ public class UserController {
         user.setBankShortName(req.bankShortName());
         user.setBankAccountNo(req.bankAccountNo());
         user.setBankAccountName(req.bankAccountName());
+        return userRepository.save(user);
+    }
+
+    @PutMapping("/{userId}/profile")
+    public User updateProfile(@PathVariable UUID userId, @Valid @RequestBody UpdateProfileRequest req) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        user.setName(req.name().trim());
+        user.setPhoneNumber(req.phoneNumber() != null ? req.phoneNumber().trim() : null);
+        user.setBio(req.bio() != null ? req.bio().trim() : null);
+        user.setAvatarUrl(req.avatarUrl() != null && !req.avatarUrl().isBlank() ? req.avatarUrl() : null);
         return userRepository.save(user);
     }
 }

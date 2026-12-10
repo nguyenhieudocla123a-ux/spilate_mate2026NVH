@@ -27,6 +27,12 @@ public class User {
     private String bankAccountNo;
     private String bankAccountName;
 
+    @Column(columnDefinition = "TEXT")
+    private String avatarUrl;
+
+    private String phoneNumber;
+    private String bio;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -45,5 +51,11 @@ public class User {
     public void setBankAccountNo(String bankAccountNo) { this.bankAccountNo = bankAccountNo; }
     public String getBankAccountName() { return bankAccountName; }
     public void setBankAccountName(String bankAccountName) { this.bankAccountName = bankAccountName; }
+    public String getAvatarUrl() { return avatarUrl; }
+    public void setAvatarUrl(String avatarUrl) { this.avatarUrl = avatarUrl; }
+    public String getPhoneNumber() { return phoneNumber; }
+    public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
+    public String getBio() { return bio; }
+    public void setBio(String bio) { this.bio = bio; }
     public Instant getCreatedAt() { return createdAt; }
 }

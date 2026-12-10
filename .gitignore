@@ -23,4 +23,5 @@ mobile/web-build/
 .DS_Store
 Thumbs.db
 .idea/
+.vscode/
 *.iml

@@ -3,6 +3,7 @@ package com.splitmate.backend.controller;
 import com.splitmate.backend.entity.User;
 import com.splitmate.backend.repository.UserRepository;
 import com.splitmate.backend.security.JwtService;
+import com.splitmate.backend.service.GoogleAuthService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -22,12 +23,17 @@ public class AuthController {
     private final UserRepository userRepo;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final GoogleAuthService googleAuthService;
 
-    public AuthController(UserRepository userRepo, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthController(UserRepository userRepo, PasswordEncoder passwordEncoder, JwtService jwtService,
+                          GoogleAuthService googleAuthService) {
         this.userRepo = userRepo;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.googleAuthService = googleAuthService;
     }
+
+    public record GoogleLoginRequest(@NotBlank String idToken) {}
 
     public record RegisterRequest(
             @NotBlank String name,
@@ -63,6 +69,24 @@ public class AuthController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
         if (user.getPasswordHash() == null || !passwordEncoder.matches(req.password(), user.getPasswordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
+        String token = jwtService.generateToken(user.getId(), user.getEmail());
+        return new AuthResponse(token, user);
+    }
+
+    @PostMapping("/google")
+    public AuthResponse google(@Valid @RequestBody GoogleLoginRequest req) {
+        GoogleAuthService.GoogleProfile profile = googleAuthService.verify(req.idToken());
+        User user = userRepo.findByEmail(profile.email()).orElseGet(() -> {
+            User u = new User();
+            u.setName(profile.name());
+            u.setEmail(profile.email());
+            u.setAvatarUrl(profile.picture());
+            return userRepo.save(u);
+        });
+        if ((user.getAvatarUrl() == null || user.getAvatarUrl().isBlank()) && profile.picture() != null) {
+            user.setAvatarUrl(profile.picture());
+            user = userRepo.save(user);
         }
         String token = jwtService.generateToken(user.getId(), user.getEmail());
         return new AuthResponse(token, user);

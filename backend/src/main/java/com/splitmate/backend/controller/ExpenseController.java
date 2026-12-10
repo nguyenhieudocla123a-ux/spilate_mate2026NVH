@@ -10,8 +10,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.*;
 
 @RestController
@@ -24,6 +26,7 @@ public class ExpenseController {
     private final ExpenseSplitRepository splitRepo;
     private final ActivityLogRepository activityRepo;
     private final ExpenseCalculationService calcService;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public ExpenseController(
             ExpenseGroupRepository groupRepo,
@@ -49,14 +52,68 @@ public class ExpenseController {
             @NotNull BigDecimal totalAmount,
             @NotNull Expense.SplitType splitType,
             String receiptUrl,
+            String location,
+            String note,
+            List<String> photoUrls,
             List<UUID> participantMemberIds,
             List<SplitShareInput> splits,
             List<ExpenseCalculationService.ItemInput> items
     ) {}
 
+    public record MemberSplitDto(UUID memberId, String memberName, BigDecimal amount) {}
+
+    public record ExpenseDetailResponse(
+            UUID id,
+            String title,
+            BigDecimal totalAmount,
+            Expense.SplitType splitType,
+            UUID paidByMemberId,
+            String paidByName,
+            String receiptUrl,
+            String location,
+            String note,
+            List<String> photoUrls,
+            List<MemberSplitDto> splits,
+            Instant createdAt
+    ) {}
+
+    public record AddPhotosRequest(String receiptUrl, List<String> photoUrls) {}
+
     @GetMapping
     public List<Expense> listExpenses(@PathVariable UUID groupId) {
         return expenseRepo.findByGroupIdOrderByCreatedAtDesc(groupId);
+    }
+
+    @GetMapping("/{expenseId}")
+    @Transactional(readOnly = true)
+    public ExpenseDetailResponse getExpenseDetail(@PathVariable UUID groupId, @PathVariable UUID expenseId) {
+        Expense exp = expenseRepo.findById(expenseId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Expense not found"));
+        if (!exp.getGroup().getId().equals(groupId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expense does not belong to group");
+        }
+        return toDetailResponse(exp);
+    }
+
+    @PatchMapping("/{expenseId}/photos")
+    @Transactional
+    public ExpenseDetailResponse updatePhotos(
+            @PathVariable UUID groupId,
+            @PathVariable UUID expenseId,
+            @RequestBody AddPhotosRequest req
+    ) {
+        Expense exp = expenseRepo.findById(expenseId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Expense not found"));
+        if (!exp.getGroup().getId().equals(groupId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expense does not belong to group");
+        }
+        if (req.receiptUrl() != null) {
+            exp.setReceiptUrl(req.receiptUrl());
+        }
+        if (req.photoUrls() != null) {
+            exp.setEventPhotosJson(serializeStringList(req.photoUrls()));
+        }
+        return toDetailResponse(expenseRepo.save(exp));
     }
 
     @PostMapping
@@ -77,6 +134,17 @@ public class ExpenseController {
         expense.setTotalAmount(req.totalAmount());
         expense.setSplitType(req.splitType());
         expense.setReceiptUrl(req.receiptUrl());
+        expense.setLocation(req.location());
+        expense.setNote(req.note());
+        if (req.photoUrls() != null && !req.photoUrls().isEmpty()) {
+            expense.setEventPhotosJson(serializeStringList(req.photoUrls()));
+        }
+        if (req.items() != null && !req.items().isEmpty()) {
+            try {
+                expense.setItemsJson(objectMapper.writeValueAsString(req.items()));
+            } catch (Exception ignored) {
+            }
+        }
         Expense saved = expenseRepo.save(expense);
 
         for (Map.Entry<UUID, BigDecimal> entry : computedSplits.entrySet()) {
@@ -97,6 +165,49 @@ public class ExpenseController {
         activityRepo.save(log);
 
         return saved;
+    }
+
+    private ExpenseDetailResponse toDetailResponse(Expense exp) {
+        List<MemberSplitDto> splits = splitRepo.findByExpenseId(exp.getId()).stream()
+                .map(s -> new MemberSplitDto(
+                        s.getMember().getId(),
+                        s.getMember().getDisplayName(),
+                        s.getAmount()
+                ))
+                .toList();
+
+        return new ExpenseDetailResponse(
+                exp.getId(),
+                exp.getTitle(),
+                exp.getTotalAmount(),
+                exp.getSplitType(),
+                exp.getPaidByMember().getId(),
+                exp.getPaidByMember().getDisplayName(),
+                exp.getReceiptUrl(),
+                exp.getLocation(),
+                exp.getNote(),
+                deserializeStringList(exp.getEventPhotosJson()),
+                splits,
+                exp.getCreatedAt()
+        );
+    }
+
+    private String serializeStringList(List<String> list) {
+        try {
+            return objectMapper.writeValueAsString(list);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private List<String> deserializeStringList(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            String[] arr = objectMapper.readValue(json, String[].class);
+            return Arrays.asList(arr);
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private Map<UUID, BigDecimal> computeSplits(CreateExpenseRequest req) {

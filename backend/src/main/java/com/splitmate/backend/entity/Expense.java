@@ -35,6 +35,17 @@ public class Expense {
 
     private String receiptUrl;
 
+    private String location;
+
+    @Column(length = 1000)
+    private String note;
+
+    @Column(columnDefinition = "TEXT")
+    private String eventPhotosJson;
+
+    @Column(columnDefinition = "TEXT")
+    private String itemsJson;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -51,5 +62,13 @@ public class Expense {
     public void setSplitType(SplitType splitType) { this.splitType = splitType; }
     public String getReceiptUrl() { return receiptUrl; }
     public void setReceiptUrl(String receiptUrl) { this.receiptUrl = receiptUrl; }
+    public String getLocation() { return location; }
+    public void setLocation(String location) { this.location = location; }
+    public String getNote() { return note; }
+    public void setNote(String note) { this.note = note; }
+    public String getEventPhotosJson() { return eventPhotosJson; }
+    public void setEventPhotosJson(String eventPhotosJson) { this.eventPhotosJson = eventPhotosJson; }
+    public String getItemsJson() { return itemsJson; }
+    public void setItemsJson(String itemsJson) { this.itemsJson = itemsJson; }
     public Instant getCreatedAt() { return createdAt; }
 }
