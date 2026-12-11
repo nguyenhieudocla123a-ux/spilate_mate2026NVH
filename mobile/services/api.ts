@@ -1,12 +1,34 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
+function isAndroidEmulator(): boolean {
+  if (Platform.OS !== 'android') return false;
+  const c = (Platform.constants || {}) as Record<string, unknown>;
+  const fingerprint = String(c.Fingerprint || '').toLowerCase();
+  const model = String(c.Model || '').toLowerCase();
+  const brand = String(c.Brand || '').toLowerCase();
+  const hardware = String(c.Hardware || '').toLowerCase();
+  return (
+    fingerprint.includes('generic') ||
+    fingerprint.includes('emulator') ||
+    model.includes('sdk_gphone') ||
+    model.includes('emulator') ||
+    brand === 'generic' ||
+    hardware === 'ranchu' ||
+    hardware === 'goldfish'
+  );
+}
+
 function resolveApiBaseUrl(): string {
   const hostUri = Constants.expoConfig?.hostUri;
   if (hostUri) {
     const lanIp = hostUri.split(':')[0];
     if (lanIp) {
-      return `http://${lanIp}:8080/api`;
+      const normalizedHost =
+        (lanIp === 'localhost' || lanIp === '127.0.0.1') && isAndroidEmulator()
+          ? '10.0.2.2'
+          : lanIp;
+      return `http://${normalizedHost}:8080/api`;
     }
   }
   const fallbackHost = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
@@ -174,6 +196,8 @@ export const api = {
       body: JSON.stringify({ email, otp, newPassword }),
     }),
 
+  listUsers: (token: string) => request<UserDto[]>('/users', token),
+
   updateBank: (
     token: string,
     userId: string,
@@ -202,8 +226,36 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateGroup: (token: string, groupId: string, payload: { name: string; emoji?: string }) =>
+    request<GroupDto>(`/groups/${groupId}`, token, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteGroup: (token: string, groupId: string) =>
+    request<void>(`/groups/${groupId}`, token, {
+      method: 'DELETE',
+    }),
+
   listMembers: (token: string, groupId: string) =>
     request<GroupMemberDto[]>(`/groups/${groupId}/members`, token),
+
+  addMember: (token: string, groupId: string, payload: { displayName: string; userId?: string; email?: string }) =>
+    request<GroupMemberDto>(`/groups/${groupId}/members`, token, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateMemberRole: (token: string, groupId: string, memberId: string, role: 'ADMIN' | 'MEMBER') =>
+    request<GroupMemberDto>(`/groups/${groupId}/members/${memberId}/role`, token, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    }),
+
+  removeMember: (token: string, groupId: string, memberId: string) =>
+    request<void>(`/groups/${groupId}/members/${memberId}`, token, {
+      method: 'DELETE',
+    }),
 
   listExpenses: (token: string, groupId: string) =>
     request<ExpenseDto[]>(`/groups/${groupId}/expenses`, token),

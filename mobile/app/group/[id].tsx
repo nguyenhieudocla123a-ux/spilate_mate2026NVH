@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
 import { playSfx } from '@/services/sound';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
+import { UserAvatar } from '@/components/UserAvatar';
 import { useAuth } from '@/context/AuthContext';
-import { api, GroupMemberDto, SimplifiedDebtDto } from '@/services/api';
+import { api, GroupMemberDto, SimplifiedDebtDto, UserDto } from '@/services/api';
 import { useGroupRealtime } from '@/services/realtime';
 import { DEMO_GROUP_EVENTS, GroupEventItem, SPLIT_TYPE_LABELS } from '@/constants/DemoEvents';
 import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
@@ -48,6 +49,16 @@ export default function GroupDetailScreen() {
   const [debts, setDebts] = useState<SimplifiedDebtDto[]>(DEMO_DEBTS);
   const [members, setMembers] = useState<GroupMemberDto[]>([]);
   const [selectedDebt, setSelectedDebt] = useState<SimplifiedDebtDto | null>(null);
+  const [groupTitle, setGroupTitle] = useState(name || 'Chi tiết nhóm');
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+  const [availableUsers, setAvailableUsers] = useState<UserDto[]>([]);
+  const [addingMember, setAddingMember] = useState(false);
+  const [showManageGroup, setShowManageGroup] = useState(false);
+  const [editGroupName, setEditGroupName] = useState(name || '');
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [selectedMemberAction, setSelectedMemberAction] = useState<GroupMemberDto | null>(null);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -92,10 +103,17 @@ export default function GroupDetailScreen() {
 
   const { connected: wsConnected } = useGroupRealtime(id ? [id] : [], (ev) => {
     if (ev.groupId !== id) return;
+    if (ev.type === 'GROUP_DELETED') {
+      router.replace('/(tabs)');
+      return;
+    }
     if (
       ev.type === 'EXPENSE_CREATED' ||
       ev.type === 'EXPENSE_PHOTOS_UPDATED' ||
       ev.type === 'SETTLEMENT_UPDATED' ||
+      ev.type === 'MEMBER_ADDED' ||
+      ev.type === 'MEMBER_REMOVED' ||
+      ev.type === 'GROUP_UPDATED' ||
       ev.type === 'WHEEL_SPIN_RESULT'
     ) {
       refreshGroupData();
@@ -116,6 +134,154 @@ export default function GroupDetailScreen() {
     () => (members.length > 0 ? members.map((m) => m.displayName) : MEMBERS_PREVIEW),
     [members]
   );
+
+  const isRealGroup = Boolean(id && !id.startsWith('demo-'));
+  const isCurrentUserMember = useMemo(() => {
+    if (!user) return false;
+    return members.some(
+      (m) =>
+        (m.user?.id && m.user.id === user.id) ||
+        m.displayName.trim().toLowerCase() === user.name.trim().toLowerCase()
+    );
+  }, [members, user]);
+
+  const isGroupAdmin = useMemo(() => {
+    if (!user) return false;
+    return members.some(
+      (m) =>
+        m.role === 'ADMIN' &&
+        ((m.user?.id && m.user.id === user.id) ||
+          m.displayName.trim().toLowerCase() === user.name.trim().toLowerCase())
+    );
+  }, [members, user]);
+
+  const handleJoinGroupSelf = async () => {
+    if (!token || !id || !isRealGroup || addingMember) return;
+    try {
+      setAddingMember(true);
+      await api.addMember(token, id, {
+        displayName: user?.name || 'Thành viên',
+        userId: user?.id,
+      });
+      playSfx('success');
+      refreshGroupData();
+    } catch (e: unknown) {
+      Alert.alert('Không thể tham gia', e instanceof Error ? e.message : 'Vui lòng thử lại');
+    } finally {
+      setAddingMember(false);
+    }
+  };
+
+  const openAddMemberModal = () => {
+    setShowAddMember(true);
+    if (token) {
+      api
+        .listUsers(token)
+        .then((users) => setAvailableUsers(users))
+        .catch(() => {});
+    }
+  };
+
+  const handleQuickAddUser = async (targetUser: UserDto) => {
+    if (!token || !id || !isRealGroup || addingMember) return;
+    try {
+      setAddingMember(true);
+      await api.addMember(token, id, {
+        displayName: targetUser.name,
+        userId: targetUser.id,
+      });
+      playSfx('success');
+      refreshGroupData();
+    } catch (e: unknown) {
+      Alert.alert('Không thể thêm thành viên', e instanceof Error ? e.message : 'Vui lòng thử lại');
+    } finally {
+      setAddingMember(false);
+    }
+  };
+
+  const handleAddMemberByName = async () => {
+    const clean = newMemberName.trim();
+    const emailClean = newMemberEmail.trim();
+    if (!clean || !token || !id || !isRealGroup || addingMember) return;
+    try {
+      setAddingMember(true);
+      await api.addMember(token, id, {
+        displayName: clean,
+        ...(emailClean ? { email: emailClean } : {}),
+      });
+      playSfx('success');
+      setNewMemberName('');
+      setNewMemberEmail('');
+      setShowAddMember(false);
+      refreshGroupData();
+    } catch (e: unknown) {
+      Alert.alert('Không thể thêm thành viên', e instanceof Error ? e.message : 'Chỉ trưởng nhóm mới có quyền thêm');
+    } finally {
+      setAddingMember(false);
+    }
+  };
+
+  const handleToggleMemberRole = async (member: GroupMemberDto) => {
+    if (!token || !id || !isGroupAdmin) return;
+    const nextRole = member.role === 'ADMIN' ? 'MEMBER' : 'ADMIN';
+    try {
+      await api.updateMemberRole(token, id, member.id, nextRole);
+      playSfx('success');
+      setSelectedMemberAction(null);
+      refreshGroupData();
+    } catch (e: unknown) {
+      Alert.alert('Không thể đổi quyền', e instanceof Error ? e.message : 'Vui lòng thử lại');
+    }
+  };
+
+  const handleRemoveMember = async (member: GroupMemberDto) => {
+    if (!token || !id || !isGroupAdmin) return;
+    try {
+      await api.removeMember(token, id, member.id);
+      playSfx('pop');
+      setSelectedMemberAction(null);
+      refreshGroupData();
+    } catch (e: unknown) {
+      Alert.alert('Không thể xoá thành viên', e instanceof Error ? e.message : 'Vui lòng thử lại');
+    }
+  };
+
+  const handleSaveGroupName = async () => {
+    const clean = editGroupName.trim();
+    if (!clean || !token || !id || !isGroupAdmin || savingGroup) return;
+    try {
+      setSavingGroup(true);
+      const updated = await api.updateGroup(token, id, { name: clean });
+      setGroupTitle(updated.name);
+      setShowManageGroup(false);
+      playSfx('success');
+      refreshGroupData();
+    } catch (e: unknown) {
+      Alert.alert('Không thể cập nhật nhóm', e instanceof Error ? e.message : 'Vui lòng thử lại');
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const handleDeleteGroup = () => {
+    if (!token || !id || !isGroupAdmin) return;
+    Alert.alert('Xoá nhóm?', `Toàn bộ chi tiêu và dữ liệu của "${groupTitle}" sẽ bị xoá vĩnh viễn.`, [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Xoá nhóm',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.deleteGroup(token, id);
+            setShowManageGroup(false);
+            router.replace('/(tabs)');
+          } catch (e: unknown) {
+            Alert.alert('Không thể xoá nhóm', e instanceof Error ? e.message : 'Vui lòng thử lại');
+          }
+        },
+      },
+    ]);
+  };
 
   const getDebtRole = (d: SimplifiedDebtDto): 'PAY' | 'RECEIVE' | 'OTHER' => {
     if (user?.id && members.length > 0) {
@@ -161,7 +327,7 @@ export default function GroupDetailScreen() {
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       <Stack.Screen
         options={{
-          title: name || 'Chi tiết nhóm',
+          title: groupTitle,
           headerStyle: { backgroundColor: Theme.background },
           headerShadowVisible: false,
           headerTitleStyle: { fontWeight: '900', color: Theme.text },
@@ -184,7 +350,9 @@ export default function GroupDetailScreen() {
 
           <View style={styles.heroInner}>
             <View style={styles.rowBetween}>
-              <Text style={styles.heroKicker}>TỔNG CHI TIÊU CẢ NHÓM</Text>
+              <Text style={styles.heroKicker} numberOfLines={1}>
+                TỔNG CHI TIÊU CẢ NHÓM
+              </Text>
               <View style={styles.heroRightPills}>
                 {wsConnected ? (
                   <View style={styles.livePill}>
@@ -197,29 +365,139 @@ export default function GroupDetailScreen() {
                 </View>
               </View>
             </View>
-            <Text style={[styles.heroTotal, styles.tabular]}>{formatVnd(totalSpent)}</Text>
 
-            <View style={styles.memberBar}>
-              <View style={styles.avatarStack}>
-                {memberNames.slice(0, 5).map((m, i) => (
-                  <View
-                    key={`${m}-${i}`}
-                    style={[
-                      styles.miniAvatar,
-                      {
-                        backgroundColor: LUXE_SLICE_COLORS[i % LUXE_SLICE_COLORS.length],
-                        marginLeft: i === 0 ? 0 : -8,
-                      },
-                    ]}
-                  >
-                    <Text style={styles.miniAvatarText}>{m[0] || '?'}</Text>
-                  </View>
-                ))}
-              </View>
-              <Text style={styles.memberNamesText} numberOfLines={1}>
-                {memberNames.join(', ')}
+            <View style={styles.heroTotalRow}>
+              <Text style={[styles.heroTotal, styles.tabular]}>{formatVnd(totalSpent)}</Text>
+              {isRealGroup && isGroupAdmin ? (
+                <Pressable
+                  style={styles.adminPill}
+                  onPress={() => {
+                    setEditGroupName(groupTitle);
+                    setShowManageGroup(true);
+                  }}
+                >
+                  <MaterialCommunityIcons name="crown" size={12} color="#FDE68A" />
+                  <Text style={styles.adminPillText}>Trưởng nhóm</Text>
+                </Pressable>
+              ) : isRealGroup && isCurrentUserMember ? (
+                <View style={styles.memberRolePill}>
+                  <Text style={styles.memberRolePillText}>Thành viên</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.heroActionsRow}>
+              {isRealGroup ? (
+                <Pressable
+                  style={({ pressed }) => [styles.wheelShortcutBtn, pressed && styles.pressed]}
+                  onPress={() => router.push({ pathname: '/(tabs)/wheel', params: { groupId: id } })}
+                >
+                  <Ionicons name="radio" size={14} color="#1E1B4B" />
+                  <Text style={styles.wheelShortcutText}>Vòng quay trực tiếp</Text>
+                </Pressable>
+              ) : null}
+              {isRealGroup && !isCurrentUserMember ? (
+                <Pressable
+                  style={({ pressed }) => [styles.joinHeroBtn, pressed && styles.pressed]}
+                  onPress={handleJoinGroupSelf}
+                >
+                  <Ionicons name="person-add" size={14} color="#065F46" />
+                  <Text style={styles.joinHeroBtnText}>{addingMember ? 'Đang vào...' : 'Tham gia nhóm'}</Text>
+                </Pressable>
+              ) : isRealGroup && isGroupAdmin ? (
+                <Pressable
+                  style={({ pressed }) => [styles.manageHeroBtn, pressed && styles.pressed]}
+                  onPress={() => {
+                    setEditGroupName(groupTitle);
+                    setShowManageGroup(true);
+                  }}
+                >
+                  <Ionicons name="settings-outline" size={14} color="#FFFFFF" />
+                  <Text style={styles.manageHeroBtnText}>Quản lý</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </Animated.View>
+
+        {/* Clean Members Card */}
+        <Animated.View entering={FadeInDown.delay(45).duration(260).springify()} style={[styles.card, cardShadow]}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.sectionTitle}>Thành viên ({members.length > 0 ? members.length : memberNames.length})</Text>
+              <Text style={styles.sectionSub} numberOfLines={1}>
+                {isRealGroup
+                  ? isGroupAdmin
+                    ? 'Chạm vào thành viên để phân quyền hoặc xoá'
+                    : 'Chỉ trưởng nhóm mới có quyền thêm hoặc sửa thành viên'
+                  : 'Danh sách thành viên nhóm'}
               </Text>
             </View>
+            {isRealGroup && isGroupAdmin ? (
+              <Pressable style={({ pressed }) => [styles.addMemberBtn, pressed && styles.pressed]} onPress={openAddMemberModal}>
+                <Ionicons name="person-add-outline" size={14} color="#FFFFFF" />
+                <Text style={styles.addMemberBtnText}>Thêm</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View style={styles.memberGrid}>
+            {(members.length > 0
+              ? members
+              : memberNames.map((mName, idx) => ({
+                  id: `demo-${idx}`,
+                  displayName: mName,
+                  role: (idx === 0 ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
+                  user: undefined,
+                }))
+            ).map((m) => {
+              const isMe = Boolean(
+                (user?.id && m.user?.id === user.id) ||
+                  (user?.name && m.displayName.trim().toLowerCase() === user.name.trim().toLowerCase())
+              );
+              const avatarUri = m.user?.avatarUrl || (isMe ? user?.avatarUrl : undefined);
+              return (
+                <Pressable
+                  key={m.id}
+                  style={({ pressed }) => [
+                    styles.memberCardPill,
+                    m.role === 'ADMIN' && styles.memberCardPillAdmin,
+                    pressed && isRealGroup && isGroupAdmin && styles.pressed,
+                  ]}
+                  onPress={() => {
+                    if (isRealGroup && isGroupAdmin) {
+                      setSelectedMemberAction(m);
+                    }
+                  }}
+                >
+                  <View style={styles.heroAvatarWrap}>
+                    <UserAvatar
+                      name={m.displayName}
+                      avatarUrl={avatarUri}
+                      size={36}
+                      radius={18}
+                      fontSize={14}
+                    />
+                    {m.role === 'ADMIN' ? (
+                      <View style={styles.heroCrownDot}>
+                        <MaterialCommunityIcons name="crown" size={9} color="#FFFFFF" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <View style={{ minWidth: 0, flexShrink: 1 }}>
+                    <Text style={styles.memberPillName} numberOfLines={1}>
+                      {isMe ? `${m.displayName} (Bạn)` : m.displayName}
+                    </Text>
+                    <Text style={[styles.memberPillRole, m.role === 'ADMIN' && styles.memberPillRoleAdmin]}>
+                      {m.role === 'ADMIN' ? 'Trưởng nhóm' : 'Thành viên'}
+                    </Text>
+                  </View>
+                  {isRealGroup && isGroupAdmin ? (
+                    <Ionicons name="chevron-forward" size={14} color={Theme.textLight} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
           </View>
         </Animated.View>
 
@@ -532,6 +810,152 @@ export default function GroupDetailScreen() {
           </Animated.View>
         </View>
       </Modal>
+
+      <Modal visible={showAddMember} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
+            <Text style={styles.modalTitle}>Thêm thành viên vào nhóm</Text>
+            {(() => {
+              const candidateUsers = availableUsers.filter(
+                (u) => !members.some((m) => m.user?.id === u.id)
+              );
+              if (candidateUsers.length === 0) return null;
+              return (
+                <View style={styles.pickerSection}>
+                  <Text style={styles.pickerLabel}>Chọn nhanh tài khoản SplitMate:</Text>
+                  <ScrollView style={styles.pickerList} nestedScrollEnabled>
+                    {candidateUsers.map((u) => (
+                      <Pressable
+                        key={u.id}
+                        style={({ pressed }) => [styles.userPickRow, pressed && styles.pressed]}
+                        onPress={() => handleQuickAddUser(u)}
+                        disabled={addingMember}
+                      >
+                        <UserAvatar name={u.name} avatarUrl={u.avatarUrl} size={36} radius={18} fontSize={14} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.userPickName} numberOfLines={1}>{u.name}</Text>
+                          <Text style={styles.userPickEmail} numberOfLines={1}>{u.email}</Text>
+                        </View>
+                        <View style={styles.userPickBtn}>
+                          <Ionicons name="add" size={14} color="#FFFFFF" />
+                          <Text style={styles.userPickBtnText}>Thêm</Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </View>
+              );
+            })()}
+            <Text style={styles.pickerLabel}>Hoặc thêm thủ công:</Text>
+            <TextInput
+              style={styles.memberInput}
+              placeholder="Tên hiển thị (vd. Hiếu, Lan...)"
+              placeholderTextColor={Theme.textMuted}
+              value={newMemberName}
+              onChangeText={setNewMemberName}
+            />
+            <TextInput
+              style={styles.memberInput}
+              placeholder="Email tài khoản (tuỳ chọn, để hiện avatar)"
+              placeholderTextColor={Theme.textMuted}
+              value={newMemberEmail}
+              onChangeText={setNewMemberEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+            <View style={styles.modalActions}>
+              <Pressable style={styles.cancelBtn} onPress={() => setShowAddMember(false)}>
+                <Text style={styles.cancelText}>Đóng</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                onPress={handleAddMemberByName}
+              >
+                <Ionicons name="person-add-outline" size={17} color="#FFFFFF" />
+                <Text style={styles.paidText}>{addingMember ? 'Đang thêm...' : 'Thêm tên'}</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        </View>
+      </Modal>
+
+      <Modal visible={showManageGroup} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
+            <Text style={styles.modalTitle}>Quản lý nhóm (Trưởng nhóm)</Text>
+            <TextInput
+              style={styles.memberInput}
+              placeholder="Tên nhóm"
+              placeholderTextColor={Theme.textMuted}
+              value={editGroupName}
+              onChangeText={setEditGroupName}
+              autoFocus
+            />
+            <View style={styles.modalActions}>
+              <Pressable style={styles.cancelBtn} onPress={() => setShowManageGroup(false)}>
+                <Text style={styles.cancelText}>Đóng</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                onPress={handleSaveGroupName}
+              >
+                <Ionicons name="checkmark" size={17} color="#FFFFFF" />
+                <Text style={styles.paidText}>{savingGroup ? 'Đang lưu...' : 'Lưu tên'}</Text>
+              </Pressable>
+            </View>
+            <Pressable style={styles.deleteGroupBtn} onPress={handleDeleteGroup}>
+              <Ionicons name="trash-outline" size={16} color="#DC2626" />
+              <Text style={styles.deleteGroupText}>Xoá nhóm này</Text>
+            </Pressable>
+          </Animated.View>
+        </View>
+      </Modal>
+
+      <Modal visible={Boolean(selectedMemberAction)} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
+            {selectedMemberAction ? (
+              <>
+                <UserAvatar
+                  name={selectedMemberAction.displayName}
+                  avatarUrl={selectedMemberAction.user?.avatarUrl}
+                  size={56}
+                  radius={18}
+                  fontSize={22}
+                />
+                <Text style={styles.modalTitle}>{selectedMemberAction.displayName}</Text>
+                <Text style={styles.qrMeta}>
+                  Vai trò hiện tại: {selectedMemberAction.role === 'ADMIN' ? 'Trưởng nhóm' : 'Thành viên'}
+                </Text>
+                <View style={styles.modalActions}>
+                  <Pressable
+                    style={styles.cancelBtn}
+                    onPress={() => setSelectedMemberAction(null)}
+                  >
+                    <Text style={styles.cancelText}>Đóng</Text>
+                  </Pressable>
+                  <Pressable
+                    style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                    onPress={() => handleToggleMemberRole(selectedMemberAction)}
+                  >
+                    <MaterialCommunityIcons name="crown-outline" size={17} color="#FFFFFF" />
+                    <Text style={styles.paidText}>
+                      {selectedMemberAction.role === 'ADMIN' ? 'Hạ thành viên' : 'Phong trưởng nhóm'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  style={styles.deleteGroupBtn}
+                  onPress={() => handleRemoveMember(selectedMemberAction)}
+                >
+                  <Ionicons name="person-remove-outline" size={16} color="#DC2626" />
+                  <Text style={styles.deleteGroupText}>Xoá khỏi nhóm</Text>
+                </Pressable>
+              </>
+            ) : null}
+          </Animated.View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -541,8 +965,105 @@ const styles = StyleSheet.create({
   content: { padding: 16, gap: 14, paddingBottom: 32 },
   heroWrap: { borderRadius: 24, overflow: 'hidden' },
   heroInner: { padding: 18, gap: 8 },
-  heroKicker: { fontSize: 11, fontWeight: '800', color: 'rgba(255,255,255,0.8)', letterSpacing: 0.8 },
-  heroRightPills: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  heroKicker: { flex: 1, minWidth: 0, fontSize: 11, fontWeight: '800', color: 'rgba(255,255,255,0.84)', letterSpacing: 0.7 },
+  heroRightPills: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  heroActionsRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  wheelShortcutBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FDE68A',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 14,
+  },
+  wheelShortcutText: { color: '#1E1B4B', fontSize: 12.5, fontWeight: '900' },
+  joinHeroBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#D1FAE5',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 14,
+  },
+  joinHeroBtnText: { color: '#065F46', fontSize: 12.5, fontWeight: '900' },
+  manageHeroBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 14,
+  },
+  manageHeroBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
+  sectionTitle: { fontSize: 15, fontWeight: '900', color: Theme.text },
+  sectionSub: { fontSize: 11.5, fontWeight: '600', color: Theme.textMuted, marginTop: 2 },
+  addMemberBtn: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Theme.cardDark,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 99,
+    borderBottomWidth: 2,
+    borderBottomColor: '#5B21B6',
+  },
+  addMemberBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  memberGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  memberCardPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Theme.background,
+    borderWidth: 1.5,
+    borderColor: Theme.border,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    maxWidth: '100%',
+  },
+  memberCardPillAdmin: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  memberPillName: { fontSize: 13, fontWeight: '800', color: Theme.text, maxWidth: 150 },
+  memberPillRole: { fontSize: 10.5, fontWeight: '700', color: Theme.textMuted },
+  memberPillRoleAdmin: { color: '#B45309', fontWeight: '800' },
+  pickerSection: { width: '100%', gap: 6 },
+  pickerLabel: { alignSelf: 'flex-start', fontSize: 12, fontWeight: '800', color: Theme.textMuted },
+  pickerList: { maxHeight: 160, width: '100%' },
+  userPickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 8,
+    borderRadius: 14,
+    backgroundColor: Theme.background,
+    borderWidth: 1.5,
+    borderColor: Theme.border,
+    marginBottom: 6,
+  },
+  userPickName: { fontSize: 13.5, fontWeight: '800', color: Theme.text },
+  userPickEmail: { fontSize: 11, fontWeight: '600', color: Theme.textMuted },
+  userPickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: Theme.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 99,
+  },
+  userPickBtnText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' },
   livePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -587,6 +1108,83 @@ const styles = StyleSheet.create({
   },
   miniAvatarText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
   memberNamesText: { flex: 1, color: 'rgba(255,255,255,0.9)', fontSize: 12, fontWeight: '600' },
+  adminPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(245, 158, 11, 0.28)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  adminPillText: { color: '#FEF3C7', fontSize: 10.5, fontWeight: '900' },
+  memberRolePill: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  memberRolePillText: { color: '#E2E8F0', fontSize: 10.5, fontWeight: '800' },
+  heroTotalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  heroAvatarWrap: { position: 'relative' },
+  heroCrownDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#F59E0B',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteGroupBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    width: '100%',
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  deleteGroupText: { fontSize: 12.5, fontWeight: '800', color: '#DC2626' },
+  joinPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FDE68A',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+  },
+  joinPillText: { color: '#1E1B4B', fontSize: 11, fontWeight: '900' },
+  addMemberPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 99,
+  },
+  addMemberPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  memberInput: {
+    width: '100%',
+    borderWidth: 2,
+    borderColor: Theme.border,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontWeight: '600',
+    color: Theme.text,
+    backgroundColor: Theme.background,
+  },
   tabBar: {
     flexDirection: 'row',
     padding: 4,

@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, Image, ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { UserAvatar } from '@/components/UserAvatar';
 import { playSfx, useSoundEnabled } from '@/services/sound';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Polygon, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
 import Animated, {
@@ -24,7 +25,7 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/context/AuthContext';
 import { api, GroupMemberDto } from '@/services/api';
-import { useGroupRealtime } from '@/services/realtime';
+import { realtimeManager, useGroupRealtime, WheelViewer } from '@/services/realtime';
 import { cardShadow, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
 
 type WheelGroupItem = {
@@ -42,9 +43,14 @@ const DEMO_WHEEL_GROUPS: WheelGroupItem[] = [
 ];
 
 const SCREEN_W = Dimensions.get('window').width;
-const SIZE = Math.min(296, Math.max(240, SCREEN_W - 56));
+const STAGE_W = Math.min(360, SCREEN_W - 20);
+const STAGE_H = STAGE_W + 22;
+const SIZE = Math.min(218, Math.max(186, STAGE_W - 130));
 const RADIUS = SIZE / 2;
-const WHEEL_R = RADIUS - 16;
+const WHEEL_R = RADIUS - 14;
+const ORBIT_R = RADIUS + 35;
+const STAGE_CX = STAGE_W / 2;
+const STAGE_CY = STAGE_H / 2 - 4;
 
 type BillMode = '100' | '50' | '0' | 'CUSTOM';
 type MciName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -225,8 +231,126 @@ function slicePath(cx: number, cy: number, r: number, startAngle: number, endAng
   return `M ${cx} ${cy} L ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y} Z`;
 }
 
+function buildWheelSegments(members: string[], weightsMap: Record<string, number>) {
+  const safeMembers = members.length > 0 ? members : ['Thành viên'];
+  const totalWeight = safeMembers.reduce((sum, m) => sum + (weightsMap[m] || 1), 0);
+  let cursor = 0;
+  return safeMembers.map((name, i) => {
+    const w = weightsMap[name] || 1;
+    const pct = Math.round((w / totalWeight) * 100);
+    const sweep = (w / totalWeight) * 360;
+    const seg = {
+      name,
+      weight: w,
+      percent: pct,
+      start: cursor,
+      end: cursor + sweep,
+      mid: cursor + sweep / 2,
+      color: LUXE_SLICE_COLORS[i % LUXE_SLICE_COLORS.length],
+    };
+    cursor += sweep;
+    return seg;
+  });
+}
+
+function getOrbitAngleDeg(index: number, total: number): number {
+  if (total <= 1) return 52;
+  if (total === 2) return index === 0 ? -56 : 56;
+  if (total === 3) return [-58, 58, 180][index] ?? 180;
+  return 42 + (index * 276) / (total - 1);
+}
+
+function OrbitMemberBubble({
+  name,
+  avatarUrl,
+  isAdmin,
+  isWatching,
+  isWinner,
+  isMe,
+  weight,
+  accentColor,
+  left,
+  top,
+  index,
+  onPress,
+}: {
+  name: string;
+  avatarUrl?: string;
+  isAdmin: boolean;
+  isWatching: boolean;
+  isWinner: boolean;
+  isMe: boolean;
+  weight: number;
+  accentColor: string;
+  left: number;
+  top: number;
+  index: number;
+  onPress: () => void;
+}) {
+  const bob = useSharedValue(0);
+
+  useEffect(() => {
+    const duration = 1450 + (index % 3) * 260;
+    bob.value = withRepeat(
+      withSequence(
+        withTiming(-3.5, { duration, easing: Easing.inOut(Easing.ease) }),
+        withTiming(3.5, { duration, easing: Easing.inOut(Easing.ease) })
+      ),
+      -1,
+      true
+    );
+  }, [bob, index]);
+
+  const bobStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: bob.value }, { scale: isWinner ? 1.12 : 1 }],
+  }));
+
+  const shortName = name.trim().split(/\s+/).slice(-1)[0] || name;
+  const label = isMe ? `${shortName} (Bạn)` : shortName;
+
+  return (
+    <Animated.View style={[styles.orbitItemPos, { left, top }, bobStyle]}>
+      <Pressable style={styles.orbitPress} onPress={onPress}>
+        <View
+          style={[
+            styles.orbitRing,
+            { borderColor: isWinner ? Theme.warning : isWatching ? Theme.primary : accentColor },
+            isWatching && styles.orbitRingLive,
+            isWinner && styles.orbitRingWinner,
+          ]}
+        >
+          <UserAvatar name={name} avatarUrl={avatarUrl} size={40} radius={20} fontSize={16} />
+          {isAdmin ? (
+            <View style={styles.adminCrownBadge}>
+              <MaterialCommunityIcons name="crown" size={10} color="#FFFFFF" />
+            </View>
+          ) : null}
+          {isWatching ? <View style={styles.watchingDot} /> : null}
+          {weight > 1 ? (
+            <View style={styles.orbitMultBadge}>
+              <Text style={styles.orbitMultText}>{weight}x</Text>
+            </View>
+          ) : null}
+        </View>
+        <View
+          style={[
+            styles.orbitNamePill,
+            isWatching && styles.orbitNamePillLive,
+            isWinner && styles.orbitNamePillWinner,
+          ]}
+        >
+          <Text style={styles.orbitNameText} numberOfLines={1}>
+            {label}
+          </Text>
+        </View>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 export default function WheelScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ groupId?: string }>();
   const { token, user } = useAuth();
   const [wheelGroups, setWheelGroups] = useState<WheelGroupItem[]>(DEMO_WHEEL_GROUPS);
   const [selectedGroupId, setSelectedGroupId] = useState(DEMO_WHEEL_GROUPS[0].id);
@@ -238,11 +362,16 @@ export default function WheelScreen() {
   const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [spinning, setSpinning] = useState(false);
   const [liveSpinBanner, setLiveSpinBanner] = useState<string | null>(null);
+  const [wheelViewers, setWheelViewers] = useState<WheelViewer[]>([]);
   const [soundEnabled, toggleSound] = useSoundEnabled();
   const lastJokeIdxRef = useRef(-1);
   const isRemoteSpinRef = useRef(false);
+  const isSpinningRef = useRef(false);
+  const isFocusedRef = useRef(false);
+  const remoteWinnerRef = useRef<string | null>(null);
+  const remoteModeRef = useRef<{ billMode: BillMode; customPercent: string } | null>(null);
 
-  useEffect(() => {
+  const loadWheelGroups = useCallback(() => {
     if (!token) return;
     api
       .listGroups(token)
@@ -264,12 +393,31 @@ export default function WheelScreen() {
           })
         );
         setWheelGroups(hydrated);
-        setSelectedGroupId((prev) =>
-          hydrated.some((h) => h.id === prev) ? prev : hydrated[0].id
-        );
+        setSelectedGroupId((prev) => {
+          if (params.groupId && hydrated.some((h) => h.id === params.groupId)) {
+            return params.groupId;
+          }
+          return hydrated.some((h) => h.id === prev) ? prev : hydrated[0].id;
+        });
       })
       .catch(() => {});
-  }, [token]);
+  }, [token, params.groupId]);
+
+  useEffect(() => {
+    if (params.groupId && wheelGroups.some((g) => g.id === params.groupId)) {
+      setSelectedGroupId(params.groupId);
+    }
+  }, [params.groupId, wheelGroups]);
+
+  useEffect(() => {
+    loadWheelGroups();
+  }, [loadWheelGroups]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadWheelGroups();
+    }, [loadWheelGroups])
+  );
 
   const rotation = useSharedValue(0);
   const pointerRot = useSharedValue(0);
@@ -310,27 +458,18 @@ export default function WheelScreen() {
 
   const selectedGroup = wheelGroups.find((g) => g.id === selectedGroupId) || wheelGroups[0];
 
-  const segments = useMemo(() => {
-    const members = selectedGroup.members;
-    const totalWeight = members.reduce((sum, m) => sum + (weights[m] || 1), 0);
-    let cursor = 0;
-    return members.map((name, i) => {
-      const w = weights[name] || 1;
-      const pct = Math.round((w / totalWeight) * 100);
-      const sweep = (w / totalWeight) * 360;
-      const seg = {
-        name,
-        weight: w,
-        percent: pct,
-        start: cursor,
-        end: cursor + sweep,
-        mid: cursor + sweep / 2,
-        color: LUXE_SLICE_COLORS[i % LUXE_SLICE_COLORS.length],
-      };
-      cursor += sweep;
-      return seg;
-    });
-  }, [selectedGroup, weights]);
+  const segments = useMemo(
+    () => buildWheelSegments(selectedGroup.members, weights),
+    [selectedGroup, weights]
+  );
+
+  const latestRef = useRef({
+    billMode,
+    customPercent,
+    segments,
+    selectedGroup,
+  });
+  latestRef.current = { billMode, customPercent, segments, selectedGroup };
 
   const wheelAnimStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${rotation.value}deg` }],
@@ -370,12 +509,23 @@ export default function WheelScreen() {
 
   const onSpinComplete = (finalDeg: number) => {
     isSpinningSV.value = false;
+    isSpinningRef.current = false;
     setSpinning(false);
-    const normalized = (360 - (finalDeg % 360)) % 360;
-    const hit = segments.find((s) => normalized >= s.start && normalized < s.end) || segments[0];
-    setWinner(hit.name);
 
-    const pctLabel = billMode === 'CUSTOM' ? `${customPercent || '0'}%` : `${billMode}%`;
+    const { billMode: curBillMode, customPercent: curCustomPct, segments: curSegments, selectedGroup: curGroup } =
+      latestRef.current;
+    const activeBillMode = remoteModeRef.current?.billMode ?? curBillMode;
+    const activeCustomPct = remoteModeRef.current?.customPercent ?? curCustomPct;
+    remoteModeRef.current = null;
+
+    const normalized = (360 - (finalDeg % 360)) % 360;
+    const angleHit = curSegments.find((s) => normalized >= s.start && normalized < s.end) || curSegments[0];
+    const remoteWinner = remoteWinnerRef.current;
+    remoteWinnerRef.current = null;
+    const winnerLabel = remoteWinner && curGroup.members.includes(remoteWinner) ? remoteWinner : angleHit.name;
+    setWinner(winnerLabel);
+
+    const pctLabel = activeBillMode === 'CUSTOM' ? `${activeCustomPct || '0'}%` : `${activeBillMode}%`;
     const pickNonRepeating = <T,>(arr: T[]): T => {
       if (arr.length <= 1) return arr[0];
       let idx = Math.floor(Math.random() * arr.length);
@@ -386,15 +536,15 @@ export default function WheelScreen() {
       return arr[idx];
     };
 
-    if (billMode === '0') {
+    if (activeBillMode === '0') {
       const fn = pickNonRepeating(JOKES_FREE);
-      setWinnerJoke(fn(hit.name));
-    } else if (billMode === '100') {
+      setWinnerJoke(fn(winnerLabel));
+    } else if (activeBillMode === '100') {
       const fn = pickNonRepeating(JOKES_FULL);
-      setWinnerJoke(fn(hit.name));
+      setWinnerJoke(fn(winnerLabel));
     } else {
       const fn = pickNonRepeating(JOKES_PARTIAL);
-      setWinnerJoke(fn(hit.name, pctLabel));
+      setWinnerJoke(fn(winnerLabel, pctLabel));
     }
 
     setShowWinnerModal(true);
@@ -405,13 +555,13 @@ export default function WheelScreen() {
     // Persist spin result to backend (triggers WHEEL_SPIN_RESULT log/notification) if local user spun on a real group
     const remote = isRemoteSpinRef.current;
     isRemoteSpinRef.current = false;
-    if (!remote && token && !selectedGroup.id.startsWith('demo-') && selectedGroup.memberDtos) {
-      const winnerDto = selectedGroup.memberDtos.find((m) => m.displayName === hit.name);
+    if (!remote && token && !curGroup.id.startsWith('demo-') && curGroup.memberDtos) {
+      const winnerDto = curGroup.memberDtos.find((m) => m.displayName === winnerLabel);
       if (winnerDto) {
         const backendMode: 'FULL' | 'HALF' | 'FREE' =
-          billMode === '0' ? 'FREE' : billMode === '50' ? 'HALF' : 'FULL';
+          activeBillMode === '0' ? 'FREE' : activeBillMode === '50' ? 'HALF' : 'FULL';
         api
-          .saveWheelSpin(token, selectedGroup.id, {
+          .saveWheelSpin(token, curGroup.id, {
             winnerMemberId: winnerDto.id,
             mode: backendMode,
           })
@@ -420,17 +570,19 @@ export default function WheelScreen() {
     }
   };
 
-  const runWheelAnimation = (extraTurns: number, stopDeg: number) => {
+  const runWheelAnimation = (extraTurns: number, stopDeg: number, durationMs = 3800) => {
     playSfx('wheelStart');
     isSpinningSV.value = true;
+    isSpinningRef.current = true;
     setSpinning(true);
     setWinner(null);
+    setShowWinnerModal(false);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
     const currentBase = Math.ceil(rotation.value / 360) * 360;
     const target = currentBase + 360 * extraTurns + stopDeg;
     rotation.value = withTiming(
       target,
-      { duration: 3800, easing: Easing.out(Easing.cubic) },
+      { duration: durationMs, easing: Easing.out(Easing.cubic) },
       (finished) => {
         if (finished) {
           runOnJS(onSpinComplete)(target);
@@ -439,38 +591,129 @@ export default function WheelScreen() {
     );
   };
 
+  const applyRemoteSpin = (ev: {
+    actorName?: string;
+    billMode?: string;
+    customPercent?: string;
+    weights?: Record<string, number>;
+    winnerName?: string;
+    extraSpins?: number;
+    stopAngleDeg?: number;
+  }, durationMs = 3800) => {
+    const incomingMode: BillMode =
+      ev.billMode === '100' || ev.billMode === '50' || ev.billMode === '0' || ev.billMode === 'CUSTOM'
+        ? ev.billMode
+        : latestRef.current.billMode;
+    const incomingPct = ev.customPercent || latestRef.current.customPercent;
+    setBillMode(incomingMode);
+    if (ev.customPercent) {
+      setCustomPercent(ev.customPercent);
+    }
+    if (ev.weights && typeof ev.weights === 'object') {
+      setWeights(ev.weights);
+    }
+    remoteModeRef.current = { billMode: incomingMode, customPercent: incomingPct };
+    remoteWinnerRef.current = ev.winnerName || null;
+    setLiveSpinBanner(`${ev.actorName || 'Thành viên'} đang quay vòng quay!`);
+    isRemoteSpinRef.current = true;
+    runWheelAnimation(ev.extraSpins || 6, ev.stopAngleDeg || 0, durationMs);
+  };
+
   const { connected: wsConnected, sendWheelSpinStart } = useGroupRealtime(
     [selectedGroup.id],
     (ev) => {
-      if (ev.groupId !== selectedGroup.id) return;
-      if (ev.type === 'WHEEL_SPIN_START' && !spinning) {
-        if (ev.billMode === '100' || ev.billMode === '50' || ev.billMode === '0' || ev.billMode === 'CUSTOM') {
-          setBillMode(ev.billMode);
+      if (ev.groupId !== latestRef.current.selectedGroup.id) return;
+      if (ev.type === 'MEMBER_ADDED' || ev.type === 'MEMBER_REMOVED' || ev.type === 'GROUP_UPDATED') {
+        loadWheelGroups();
+        if (ev.message) {
+          setLiveSpinBanner(ev.message);
         }
-        if (ev.customPercent) {
-          setCustomPercent(ev.customPercent);
-        }
-        setLiveSpinBanner(`${ev.actorName || 'Thành viên'} đang quay vòng quay!`);
-        isRemoteSpinRef.current = true;
-        runWheelAnimation(ev.extraSpins || 6, ev.stopAngleDeg || 0);
+        return;
+      }
+      if (ev.type === 'WHEEL_VIEWERS_UPDATED') {
+        setWheelViewers(Array.isArray(ev.viewers) ? ev.viewers : []);
+        return;
+      }
+      if (!isFocusedRef.current) {
+        return;
+      }
+      if (ev.type === 'WHEEL_INVITE' && !isSpinningRef.current && ev.message) {
+        setLiveSpinBanner(ev.message);
+        return;
+      }
+      if (ev.type === 'WHEEL_SPIN_RESULT' && !isSpinningRef.current && ev.message) {
+        setLiveSpinBanner(ev.message);
+        return;
+      }
+      if (ev.type === 'WHEEL_SPIN_START' && !isSpinningRef.current) {
+        realtimeManager.consumeRecentSpin(ev.groupId);
+        applyRemoteSpin(ev, 3800);
       }
     }
   );
 
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      const gid = selectedGroup.id;
+      if (user && gid) {
+        realtimeManager.joinWheelRoom({
+          groupId: gid,
+          userId: user.id,
+          userName: user.name,
+          avatarUrl: user.avatarUrl,
+        });
+      }
+      if (gid && !isSpinningRef.current) {
+        const pending = realtimeManager.consumeRecentSpin(gid);
+        if (pending) {
+          const remaining = Math.max(900, 3800 - pending.elapsedMs);
+          applyRemoteSpin(pending.event, remaining);
+        }
+      }
+      return () => {
+        isFocusedRef.current = false;
+        if (gid) {
+          realtimeManager.leaveWheelRoom(gid);
+        }
+        setWheelViewers([]);
+      };
+    }, [selectedGroup.id, user?.id, user?.name, user?.avatarUrl])
+  );
+
+  const handleBroadcastInvite = () => {
+    playSfx('pop');
+    realtimeManager.sendWheelInvite({
+      groupId: selectedGroup.id,
+      groupName: selectedGroup.name,
+      hostName: user?.name || 'Thành viên',
+      hostAvatarUrl: user?.avatarUrl,
+    });
+    setLiveSpinBanner(`Đã gửi thông báo mời cả nhóm ${selectedGroup.name} xem quay trực tiếp!`);
+  };
+
   const handleSpin = () => {
-    if (spinning) return;
+    if (isSpinningRef.current) return;
     isRemoteSpinRef.current = false;
+    remoteWinnerRef.current = null;
+    remoteModeRef.current = null;
     setLiveSpinBanner(null);
     const extraTurns = 6;
     const stopAngleDeg = Math.floor(Math.random() * 360);
+    const normalized = (360 - (stopAngleDeg % 360)) % 360;
+    const activeSegments = buildWheelSegments(selectedGroup.members, weights);
+    const hit = activeSegments.find((s) => normalized >= s.start && normalized < s.end) || activeSegments[0];
     sendWheelSpinStart({
       groupId: selectedGroup.id,
+      groupName: selectedGroup.name,
+      hostAvatarUrl: user?.avatarUrl,
       spinnerName: user?.name || 'Thành viên',
       billMode,
       customPercent,
-      winnerName: '',
+      winnerName: hit.name,
       extraSpins: extraTurns,
       stopAngleDeg,
+      weights,
     });
     runWheelAnimation(extraTurns, stopAngleDeg);
   };
@@ -506,7 +749,12 @@ export default function WheelScreen() {
                   <View style={styles.wsLiveDot} />
                   <Text style={styles.wsLiveText}>Live</Text>
                 </View>
-              ) : null}
+              ) : (
+                <View style={styles.wsOfflinePill}>
+                  <View style={styles.wsOfflineDot} />
+                  <Text style={styles.wsOfflineText}>Offline</Text>
+                </View>
+              )}
             </View>
             <Text style={styles.title} numberOfLines={1}>
               Ai Bao Kèo Này?
@@ -561,11 +809,30 @@ export default function WheelScreen() {
         {liveSpinBanner ? (
           <View style={styles.liveSpinToast}>
             <Ionicons name="radio" size={15} color={Theme.cardDark} />
-            <Text style={styles.liveSpinText} numberOfLines={1}>
+            <Text style={styles.liveSpinText} numberOfLines={2}>
               {liveSpinBanner}
             </Text>
           </View>
         ) : null}
+
+        {/* Compact Live Lobby Strip */}
+        <View style={styles.lobbyStrip}>
+          <View style={styles.lobbyLeft}>
+            <View style={[styles.lobbyDot, wheelViewers.length > 0 && styles.lobbyDotActive]} />
+            <Text style={styles.lobbyText} numberOfLines={1}>
+              {wheelViewers.length > 0
+                ? `${wheelViewers.length}/${selectedGroup.members.length} đang xem trực tiếp`
+                : `${selectedGroup.members.length} thành viên sẵn sàng`}
+            </Text>
+          </View>
+          <Pressable
+            style={({ pressed }) => [styles.inviteBtn, pressed && styles.pressed]}
+            onPress={handleBroadcastInvite}
+          >
+            <Ionicons name="notifications-outline" size={13} color="#FFFFFF" />
+            <Text style={styles.inviteBtnText}>Mời cả nhóm</Text>
+          </Pressable>
+        </View>
 
         {/* Bill Stake Card */}
         <Animated.View entering={FadeInDown.delay(60).duration(280).springify()} style={[styles.card, cardShadow]}>
@@ -621,28 +888,73 @@ export default function WheelScreen() {
           ) : null}
         </Animated.View>
 
-        {/* Roulette Stage */}
-        <View style={styles.wheelStage}>
-          {/* Crisp 3D SVG Pointer with physical peg flick */}
-          <Animated.View style={[styles.pointerWrap, pointerAnimStyle]}>
-            <Svg width={42} height={42} viewBox="0 0 42 42">
-              <Defs>
-                <LinearGradient id="ptrGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FF7A7E" />
-                  <Stop offset="100%" stopColor="#E11D48" />
-                </LinearGradient>
-              </Defs>
-              <Polygon
-                points="21,40 5,6 37,6"
-                fill="url(#ptrGrad)"
-                stroke="#FFFFFF"
-                strokeWidth={3.5}
-              />
-              <Circle cx={21} cy={13} r={4} fill="#FFFFFF" />
-            </Svg>
-          </Animated.View>
+        {/* Roulette Stage with Cute Orbiting Member Avatars */}
+        <View style={[styles.wheelStage, { width: STAGE_W, height: STAGE_H }]}>
+          {/* Orbiting Cute Member Avatars Around the Wheel */}
+          {(selectedGroup.memberDtos && selectedGroup.memberDtos.length > 0
+            ? selectedGroup.memberDtos
+            : selectedGroup.members.map((mName, idx) => ({
+                id: `demo-${idx}`,
+                displayName: mName,
+                role: (idx === 0 ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
+                user: undefined,
+              }))
+          )
+            .slice(0, 8)
+            .map((member, idx, arr) => {
+              const memberName = member.displayName;
+              const angle = getOrbitAngleDeg(idx, arr.length);
+              const pos = polarToCartesian(STAGE_CX, STAGE_CY, ORBIT_R, angle);
+              const isWatching = wheelViewers.some(
+                (v) =>
+                  (member.user?.id && v.userId === member.user.id) ||
+                  v.name.trim().toLowerCase() === memberName.trim().toLowerCase()
+              );
+              const isMe = Boolean(
+                (user?.id && member.user?.id === user.id) ||
+                  (user?.name && memberName.trim().toLowerCase() === user.name.trim().toLowerCase())
+              );
+              const avatarUri = member.user?.avatarUrl || (isMe ? user?.avatarUrl : undefined);
+              return (
+                <OrbitMemberBubble
+                  key={member.id}
+                  name={memberName}
+                  avatarUrl={avatarUri}
+                  isAdmin={member.role === 'ADMIN'}
+                  isWatching={isWatching}
+                  isWinner={winner === memberName}
+                  isMe={isMe}
+                  weight={weights[memberName] || 1}
+                  accentColor={LUXE_SLICE_COLORS[idx % LUXE_SLICE_COLORS.length]}
+                  left={pos.x - 32}
+                  top={pos.y - 26}
+                  index={idx}
+                  onPress={() => cycleMemberWeight(memberName)}
+                />
+              );
+            })}
 
-          <View style={[styles.bezelOuter, cardShadow]}>
+          <View style={[styles.wheelCorePos, { left: STAGE_CX - (RADIUS + 8), top: STAGE_CY - (RADIUS + 8) - 18 }]}>
+            {/* Crisp 3D SVG Pointer with physical peg flick */}
+            <Animated.View style={[styles.pointerWrap, pointerAnimStyle]}>
+              <Svg width={38} height={38} viewBox="0 0 42 42">
+                <Defs>
+                  <LinearGradient id="ptrGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0%" stopColor="#FF7A7E" />
+                    <Stop offset="100%" stopColor="#E11D48" />
+                  </LinearGradient>
+                </Defs>
+                <Polygon
+                  points="21,40 5,6 37,6"
+                  fill="url(#ptrGrad)"
+                  stroke="#FFFFFF"
+                  strokeWidth={3.5}
+                />
+                <Circle cx={21} cy={13} r={4} fill="#FFFFFF" />
+              </Svg>
+            </Animated.View>
+
+            <View style={[styles.bezelOuter, cardShadow]}>
             <Animated.View style={wheelAnimStyle}>
               <Svg width={SIZE} height={SIZE}>
                 <Defs>
@@ -684,27 +996,39 @@ export default function WheelScreen() {
                 {/* Glossy Pop Color Slices */}
                 <G>
                   {segments.map((seg, i) => {
-                    const labelPos = polarToCartesian(RADIUS, RADIUS, WHEEL_R * 0.62, seg.mid);
-                    const textRot = seg.mid - 90;
+                    const labelPos = polarToCartesian(RADIUS, RADIUS, WHEEL_R * 0.68, seg.mid);
+                    const textRot = seg.mid > 180 ? seg.mid + 90 : seg.mid - 90;
+                    const sliceLabel = seg.name.length > 9 ? seg.name.trim().split(/\s+/).slice(-1)[0] : seg.name;
                     return (
                       <G key={seg.name}>
-                        <Path
-                          d={slicePath(RADIUS, RADIUS, WHEEL_R, seg.start, seg.end)}
-                          fill={`url(#sliceGrad-${i})`}
-                          stroke="#FFFFFF"
-                          strokeWidth={3}
-                        />
+                        {segments.length === 1 ? (
+                          <Circle
+                            cx={RADIUS}
+                            cy={RADIUS}
+                            r={WHEEL_R}
+                            fill={`url(#sliceGrad-${i})`}
+                            stroke="#FFFFFF"
+                            strokeWidth={3}
+                          />
+                        ) : (
+                          <Path
+                            d={slicePath(RADIUS, RADIUS, WHEEL_R, seg.start, seg.end)}
+                            fill={`url(#sliceGrad-${i})`}
+                            stroke="#FFFFFF"
+                            strokeWidth={3}
+                          />
+                        )}
                         <SvgText
                           x={labelPos.x}
                           y={labelPos.y}
                           fill="#FFFFFF"
-                          fontSize={segments.length > 5 ? 13 : 15}
+                          fontSize={segments.length > 5 ? 12 : 14}
                           fontWeight="900"
                           textAnchor="middle"
                           alignmentBaseline="middle"
                           transform={`rotate(${textRot}, ${labelPos.x}, ${labelPos.y})`}
                         >
-                          {seg.name}
+                          {sliceLabel}
                         </SvgText>
                       </G>
                     );
@@ -725,6 +1049,7 @@ export default function WheelScreen() {
                 </View>
               </Pressable>
             </Animated.View>
+          </View>
           </View>
         </View>
 
@@ -833,6 +1158,17 @@ const styles = StyleSheet.create({
   },
   wsLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Theme.primaryDark },
   wsLiveText: { fontSize: 10, fontWeight: '900', color: Theme.primaryDark },
+  wsOfflinePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  wsOfflineDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#D97706' },
+  wsOfflineText: { fontSize: 10, fontWeight: '900', color: '#B45309' },
   liveSpinToast: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -845,6 +1181,101 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   liveSpinText: { flex: 1, fontSize: 12.5, fontWeight: '800', color: Theme.cardDark },
+  lobbyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: Theme.card,
+    borderWidth: 2,
+    borderColor: Theme.border,
+    borderRadius: 99,
+    paddingLeft: 12,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  lobbyLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  lobbyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#A78BFA' },
+  lobbyDotActive: { backgroundColor: '#10B981' },
+  lobbyText: { flex: 1, fontSize: 12, fontWeight: '800', color: Theme.text },
+  inviteBtn: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#7C3AED',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 99,
+    borderBottomWidth: 2,
+    borderBottomColor: '#5B21B6',
+  },
+  inviteBtnText: { fontSize: 11.5, fontWeight: '900', color: '#FFFFFF' },
+  orbitItemPos: {
+    position: 'absolute',
+    width: 64,
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  orbitPress: { alignItems: 'center', gap: 3 },
+  orbitRing: {
+    padding: 2.5,
+    borderRadius: 24,
+    borderWidth: 2.5,
+    backgroundColor: '#FFFFFF',
+    position: 'relative',
+    ...cardShadow,
+  },
+  orbitRingLive: { borderColor: '#10B981' },
+  orbitRingWinner: { borderColor: Theme.warning, borderWidth: 3 },
+  adminCrownBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: '#F59E0B',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  watchingDot: {
+    position: 'absolute',
+    bottom: -1,
+    right: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: '#10B981',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  orbitMultBadge: {
+    position: 'absolute',
+    bottom: -3,
+    left: -5,
+    backgroundColor: Theme.cardDark,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 99,
+  },
+  orbitMultText: { fontSize: 8.5, fontWeight: '900', color: '#FFFFFF' },
+  orbitNamePill: {
+    backgroundColor: 'rgba(255,255,255,0.96)',
+    borderWidth: 1.5,
+    borderColor: Theme.border,
+    borderRadius: 99,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    maxWidth: 66,
+  },
+  orbitNamePillLive: { borderColor: '#6EE7B7', backgroundColor: '#ECFDF5' },
+  orbitNamePillWinner: { borderColor: Theme.warning, backgroundColor: '#FEF3C7' },
+  orbitNameText: { fontSize: 10, fontWeight: '800', color: Theme.text, textAlign: 'center' },
   kickerText: { fontSize: 10, fontWeight: '900', color: Theme.champagne600, letterSpacing: 0.8 },
   title: { fontSize: 24, fontWeight: '900', color: Theme.text, marginTop: 4 },
   headerActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -938,8 +1369,18 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   stepPct: { fontSize: 13, fontWeight: '800', color: Theme.textMuted, marginLeft: 2 },
-  wheelStage: { alignItems: 'center', justifyContent: 'center', paddingVertical: 6 },
-  pointerWrap: { zIndex: 20, marginBottom: -16 },
+  wheelStage: {
+    alignSelf: 'center',
+    position: 'relative',
+    marginVertical: 2,
+  },
+  wheelCorePos: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  pointerWrap: { zIndex: 20, marginBottom: -14 },
   bezelOuter: {
     borderRadius: 999,
     padding: 5,

@@ -8,30 +8,65 @@ export type RealtimeEventType =
   | 'EXPENSE_CREATED'
   | 'EXPENSE_PHOTOS_UPDATED'
   | 'SETTLEMENT_UPDATED'
+  | 'MEMBER_ADDED'
+  | 'MEMBER_REMOVED'
+  | 'GROUP_CREATED'
+  | 'GROUP_UPDATED'
+  | 'GROUP_DELETED'
+  | 'WHEEL_INVITE'
+  | 'WHEEL_VIEWERS_UPDATED'
   | 'WHEEL_SPIN_START'
   | 'WHEEL_SPIN_RESULT';
+
+export interface WheelViewer {
+  sessionId: string;
+  userId?: string;
+  name: string;
+  avatarUrl?: string;
+}
 
 export interface RealtimeEvent {
   type: RealtimeEventType;
   groupId?: string;
+  groupName?: string;
   actorName?: string;
+  hostAvatarUrl?: string;
   message?: string;
   billMode?: string;
   customPercent?: string;
   winnerName?: string;
   extraSpins?: number;
   stopAngleDeg?: number;
+  weights?: Record<string, number>;
+  viewers?: WheelViewer[];
   timestamp?: string;
 }
 
 export interface WheelSpinBroadcast {
   groupId: string;
+  groupName?: string;
+  hostAvatarUrl?: string;
   spinnerName: string;
   billMode: string;
   customPercent: string;
   winnerName: string;
   extraSpins: number;
   stopAngleDeg: number;
+  weights?: Record<string, number>;
+}
+
+export interface WheelInvitePayload {
+  groupId: string;
+  groupName: string;
+  hostName: string;
+  hostAvatarUrl?: string;
+}
+
+export interface WheelJoinPayload {
+  groupId: string;
+  userId?: string;
+  userName: string;
+  avatarUrl?: string;
 }
 
 function resolveWsUrl(): string {
@@ -44,6 +79,13 @@ function resolveWsUrl(): string {
 type EventListener = (ev: RealtimeEvent) => void;
 type ConnListener = (connected: boolean) => void;
 
+function safeWsAvatar(avatarUrl?: string): string | undefined {
+  if (!avatarUrl || avatarUrl.startsWith('data:') || avatarUrl.length > 1024) {
+    return undefined;
+  }
+  return avatarUrl;
+}
+
 class GroupRealtimeManager {
   private ws: WebSocket | null = null;
   private connected = false;
@@ -55,9 +97,24 @@ class GroupRealtimeManager {
   private readonly eventListeners = new Set<EventListener>();
   private readonly connListeners = new Set<ConnListener>();
   private readonly subRefCounts = new Map<string, number>();
+  private activeWheelJoin: WheelJoinPayload | null = null;
+  private recentSpins = new Map<string, { event: RealtimeEvent; receivedAt: number }>();
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  getActiveWheelGroupId(): string | null {
+    return this.activeWheelJoin?.groupId ?? null;
+  }
+
+  consumeRecentSpin(groupId: string): { event: RealtimeEvent; elapsedMs: number } | null {
+    const entry = this.recentSpins.get(groupId);
+    if (!entry) return null;
+    this.recentSpins.delete(groupId);
+    const elapsedMs = Date.now() - entry.receivedAt;
+    if (elapsedMs > 4500) return null;
+    return { event: entry.event, elapsedMs };
   }
 
   reconnectIfNeeded(): void {
@@ -106,6 +163,39 @@ class GroupRealtimeManager {
     this.sendJson({
       type: 'WHEEL_SPIN_START',
       ...payload,
+      hostAvatarUrl: safeWsAvatar(payload.hostAvatarUrl),
+    });
+  }
+
+  sendWheelInvite(payload: WheelInvitePayload): void {
+    this.sendJson({
+      type: 'WHEEL_INVITE',
+      ...payload,
+      hostAvatarUrl: safeWsAvatar(payload.hostAvatarUrl),
+    });
+  }
+
+  joinWheelRoom(payload: WheelJoinPayload): void {
+    const cleanPayload: WheelJoinPayload = {
+      ...payload,
+      avatarUrl: safeWsAvatar(payload.avatarUrl),
+    };
+    this.activeWheelJoin = cleanPayload;
+    this.active = true;
+    this.ensureConnected();
+    this.sendJson({
+      type: 'WHEEL_JOIN',
+      ...cleanPayload,
+    });
+  }
+
+  leaveWheelRoom(groupId: string): void {
+    if (this.activeWheelJoin?.groupId === groupId) {
+      this.activeWheelJoin = null;
+    }
+    this.sendJson({
+      type: 'WHEEL_LEAVE',
+      groupId,
     });
   }
 
@@ -117,19 +207,30 @@ class GroupRealtimeManager {
 
     try {
       const url = resolveWsUrl();
+      console.log('[SplitMate-WS] connecting', url);
       const socket = new WebSocket(url);
       this.ws = socket;
 
       socket.onopen = () => {
+        console.log('[SplitMate-WS] open', url);
         this.retryDelayMs = 2000;
         this.setConnected(true);
         this.flushSubscriptions();
+        if (this.activeWheelJoin) {
+          this.sendJson({
+            type: 'WHEEL_JOIN',
+            ...this.activeWheelJoin,
+          });
+        }
         this.startHeartbeat();
       };
 
       socket.onmessage = (evt) => {
         try {
           const parsed = JSON.parse(String(evt.data)) as RealtimeEvent;
+          if (parsed?.type === 'WHEEL_SPIN_START' && parsed.groupId) {
+            this.recentSpins.set(parsed.groupId, { event: parsed, receivedAt: Date.now() });
+          }
           if (parsed?.type && parsed.type !== 'PONG') {
             this.eventListeners.forEach((fn) => fn(parsed));
           }
@@ -138,11 +239,12 @@ class GroupRealtimeManager {
         }
       };
 
-      socket.onerror = () => {
-        // Handled by onclose reconnect loop
+      socket.onerror = (err) => {
+        console.warn('[SplitMate-WS] error', err);
       };
 
-      socket.onclose = () => {
+      socket.onclose = (evt) => {
+        console.log('[SplitMate-WS] close', evt?.code, evt?.reason);
         this.stopHeartbeat();
         if (this.ws === socket) {
           this.ws = null;

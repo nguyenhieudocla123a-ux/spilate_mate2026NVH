@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { GlobalRealtimeOverlay } from '@/components/GlobalRealtimeOverlay';
 import { initSoundEngine } from '@/services/sound';
 
 export { ErrorBoundary } from 'expo-router';
@@ -65,6 +66,7 @@ function RootLayoutNav() {
         <Stack.Screen name="group/event/[eventId]" options={{ title: 'Chi tiết cuộc vui', headerBackTitle: 'Quay lại' }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Thanh toán VietQR' }} />
       </Stack>
+      <GlobalRealtimeOverlay />
     </ThemeProvider>
   );
 }

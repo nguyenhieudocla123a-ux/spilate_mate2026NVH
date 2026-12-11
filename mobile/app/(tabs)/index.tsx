@@ -20,7 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { DraggableFab } from '@/components/DraggableFab';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
 import { UserAvatar } from '@/components/UserAvatar';
@@ -97,11 +97,18 @@ export default function GroupsScreen() {
     loadGroups();
   }, [loadGroups]);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadGroups();
+    }, [loadGroups])
+  );
+
   const groupIds = useMemo(() => groups.map((g) => g.id), [groups]);
   const { connected: wsConnected } = useGroupRealtime(groupIds, (ev) => {
     if (
       ev.type === 'EXPENSE_CREATED' ||
       ev.type === 'SETTLEMENT_UPDATED' ||
+      ev.type === 'MEMBER_ADDED' ||
       ev.type === 'WHEEL_SPIN_RESULT'
     ) {
       loadGroups();
