@@ -10,10 +10,12 @@ import com.splitmate.backend.websocket.GroupRealtimeHandler;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -45,14 +47,36 @@ public class WheelController {
             BigDecimal amount
     ) {}
 
+    public record WheelSessionResponse(
+            UUID id,
+            UUID groupId,
+            UUID winnerMemberId,
+            String winnerName,
+            WheelSession.Mode mode,
+            BigDecimal amount,
+            Instant createdAt
+    ) {}
+
     @GetMapping
-    public List<WheelSession> listHistory(@PathVariable UUID groupId) {
-        return wheelRepo.findByGroupIdOrderByCreatedAtDesc(groupId);
+    @Transactional(readOnly = true)
+    public List<WheelSessionResponse> listHistory(@PathVariable UUID groupId) {
+        return wheelRepo.findByGroupIdOrderByCreatedAtDesc(groupId).stream()
+                .map(s -> new WheelSessionResponse(
+                        s.getId(),
+                        groupId,
+                        s.getWinnerMember().getId(),
+                        s.getWinnerMember().getDisplayName(),
+                        s.getMode(),
+                        s.getAmount(),
+                        s.getCreatedAt()
+                ))
+                .toList();
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public WheelSession saveSpin(@PathVariable UUID groupId, @Valid @RequestBody SaveWheelRequest req) {
+    @Transactional
+    public WheelSessionResponse saveSpin(@PathVariable UUID groupId, @Valid @RequestBody SaveWheelRequest req) {
         ExpenseGroup group = groupRepo.findById(groupId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
         GroupMember winner = memberRepo.findById(req.winnerMemberId())
@@ -71,6 +95,14 @@ public class WheelController {
                 winner.getDisplayName() + " vừa trúng vòng quay (" + req.mode() + ")",
                 Map.of("sessionId", saved.getId(), "winnerName", winner.getDisplayName(), "mode", req.mode().name())
         );
-        return saved;
+        return new WheelSessionResponse(
+                saved.getId(),
+                group.getId(),
+                winner.getId(),
+                winner.getDisplayName(),
+                saved.getMode(),
+                saved.getAmount(),
+                saved.getCreatedAt()
+        );
     }
 }

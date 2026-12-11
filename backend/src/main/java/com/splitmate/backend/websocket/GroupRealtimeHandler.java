@@ -25,11 +25,14 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
     private static final Logger log = LoggerFactory.getLogger(GroupRealtimeHandler.class);
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Set<WebSocketSession> allSessions = ConcurrentHashMap.newKeySet();
     private final Map<String, Set<WebSocketSession>> groupRooms = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> sessionGroups = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Map<String, String>>> wheelViewers = new ConcurrentHashMap<>();
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        allSessions.add(session);
         sessionGroups.put(session.getId(), ConcurrentHashMap.newKeySet());
         String initialGroup = extractQueryParam(session.getUri(), "groupId");
         if (initialGroup != null && !initialGroup.isBlank()) {
@@ -67,14 +70,59 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
                         Map<String, Object> event = new LinkedHashMap<>();
                         event.put("type", "WHEEL_SPIN_START");
                         event.put("groupId", groupId);
+                        String gName = root.path("groupName").asText("");
+                        if (!gName.isBlank()) event.put("groupName", gName);
+                        String hostAvatar = root.path("hostAvatarUrl").asText("");
+                        if (!hostAvatar.isBlank()) event.put("hostAvatarUrl", hostAvatar);
                         event.put("actorName", root.path("spinnerName").asText("Thành viên"));
                         event.put("billMode", root.path("billMode").asText("100"));
                         event.put("customPercent", root.path("customPercent").asText("30"));
                         event.put("winnerName", root.path("winnerName").asText(""));
                         event.put("extraSpins", root.path("extraSpins").asInt(6));
                         event.put("stopAngleDeg", root.path("stopAngleDeg").asDouble(0));
+                        JsonNode weightsNode = root.path("weights");
+                        if (weightsNode.isObject()) {
+                            event.put("weights", objectMapper.treeToValue(weightsNode, LinkedHashMap.class));
+                        }
                         event.put("timestamp", Instant.now().toString());
                         broadcastRaw(groupId, event, session.getId());
+                    }
+                }
+                case "WHEEL_INVITE" -> {
+                    String groupId = root.path("groupId").asText("").trim();
+                    if (!groupId.isBlank()) {
+                        String hostName = root.path("hostName").asText("Thành viên");
+                        String groupName = root.path("groupName").asText("nhóm");
+                        Map<String, Object> event = new LinkedHashMap<>();
+                        event.put("type", "WHEEL_INVITE");
+                        event.put("groupId", groupId);
+                        event.put("groupName", groupName);
+                        event.put("actorName", hostName);
+                        event.put("hostAvatarUrl", root.path("hostAvatarUrl").asText(""));
+                        event.put("message", hostName + " đang mở vòng quay trực tiếp ở " + groupName + "!");
+                        event.put("timestamp", Instant.now().toString());
+                        broadcastRaw(groupId, event, session.getId());
+                    }
+                }
+                case "WHEEL_JOIN" -> {
+                    String groupId = root.path("groupId").asText("").trim();
+                    if (!groupId.isBlank()) {
+                        subscribeSession(session, List.of(groupId));
+                        Map<String, String> viewer = new LinkedHashMap<>();
+                        viewer.put("sessionId", session.getId());
+                        viewer.put("userId", root.path("userId").asText(""));
+                        viewer.put("name", root.path("userName").asText("Thành viên"));
+                        viewer.put("avatarUrl", root.path("avatarUrl").asText(""));
+                        wheelViewers
+                                .computeIfAbsent(groupId, k -> new ConcurrentHashMap<>())
+                                .put(session.getId(), viewer);
+                        broadcastViewers(groupId);
+                    }
+                }
+                case "WHEEL_LEAVE" -> {
+                    String groupId = root.path("groupId").asText("").trim();
+                    if (!groupId.isBlank()) {
+                        removeViewerFromGroup(groupId, session.getId());
                     }
                 }
                 case "PING" -> sendJson(session, Map.of("type", "PONG", "timestamp", Instant.now().toString()));
@@ -109,6 +157,31 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
         broadcastRaw(groupId.toString(), event, null);
     }
 
+    public void broadcastGlobal(String type, String actorName, String message, Object payload) {
+        if (allSessions.isEmpty()) return;
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", type);
+        if (actorName != null) event.put("actorName", actorName);
+        if (message != null) event.put("message", message);
+        if (payload != null) event.put("payload", payload);
+        event.put("timestamp", Instant.now().toString());
+
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(event);
+        } catch (Exception ex) {
+            return;
+        }
+        TextMessage textMsg = new TextMessage(json);
+        for (WebSocketSession peer : allSessions) {
+            if (!peer.isOpen()) {
+                allSessions.remove(peer);
+                continue;
+            }
+            sendSynchronized(peer, textMsg);
+        }
+    }
+
     private void broadcastRaw(String groupId, Map<String, Object> event, String excludeSessionId) {
         Set<WebSocketSession> room = groupRooms.get(groupId);
         if (room == null || room.isEmpty()) return;
@@ -140,9 +213,11 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
     }
 
     private void cleanupSession(WebSocketSession session) {
+        allSessions.remove(session);
         Set<String> joined = sessionGroups.remove(session.getId());
         if (joined != null) {
             for (String gid : joined) {
+                removeViewerFromGroup(gid, session.getId());
                 Set<WebSocketSession> room = groupRooms.get(gid);
                 if (room != null) {
                     room.remove(session);
@@ -152,6 +227,27 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
                 }
             }
         }
+    }
+
+    private void removeViewerFromGroup(String groupId, String sessionId) {
+        Map<String, Map<String, String>> viewers = wheelViewers.get(groupId);
+        if (viewers != null && viewers.remove(sessionId) != null) {
+            if (viewers.isEmpty()) {
+                wheelViewers.remove(groupId, viewers);
+            }
+            broadcastViewers(groupId);
+        }
+    }
+
+    private void broadcastViewers(String groupId) {
+        Map<String, Map<String, String>> viewers = wheelViewers.get(groupId);
+        List<Map<String, String>> list = viewers == null ? List.of() : new ArrayList<>(viewers.values());
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", "WHEEL_VIEWERS_UPDATED");
+        event.put("groupId", groupId);
+        event.put("viewers", list);
+        event.put("timestamp", Instant.now().toString());
+        broadcastRaw(groupId, event, null);
     }
 
     private void sendJson(WebSocketSession session, Map<String, Object> payload) {

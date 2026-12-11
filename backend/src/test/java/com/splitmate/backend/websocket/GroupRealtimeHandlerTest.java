@@ -74,10 +74,28 @@ class GroupRealtimeHandlerTest {
         // Wheel spin from Alice -> echoed to Bob (excluding sender Alice), not Charlie
         int aliceBefore = alice.sentPayloads.size();
         handler.handleTextMessage(alice, new TextMessage(
-                "{\"type\":\"WHEEL_SPIN_START\",\"groupId\":\"" + groupA + "\",\"spinnerName\":\"An\",\"stopAngleDeg\":215.5}"
+                "{\"type\":\"WHEEL_SPIN_START\",\"groupId\":\"" + groupA + "\",\"spinnerName\":\"An\",\"winnerName\":\"Bình\",\"weights\":{\"An\":2,\"Bình\":1},\"stopAngleDeg\":215.5}"
         ));
         assertEquals(aliceBefore, alice.sentPayloads.size());
-        assertTrue(bob.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_SPIN_START") && p.contains("215.5")));
+        assertTrue(bob.sentPayloads.stream().anyMatch(p ->
+                p.contains("WHEEL_SPIN_START") && p.contains("215.5") && p.contains("weights") && p.contains("Bình")));
         assertFalse(charlie.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_SPIN_START")));
+
+        // Wheel invite & viewer tracking
+        handler.handleTextMessage(alice, new TextMessage(
+                "{\"type\":\"WHEEL_INVITE\",\"groupId\":\"" + groupA + "\",\"groupName\":\"Est\",\"hostName\":\"An\"}"
+        ));
+        assertTrue(bob.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_INVITE") && p.contains("Est")));
+
+        handler.handleTextMessage(bob, new TextMessage(
+                "{\"type\":\"WHEEL_JOIN\",\"groupId\":\"" + groupA + "\",\"userId\":\"u2\",\"userName\":\"Bình\"}"
+        ));
+        assertTrue(alice.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_VIEWERS_UPDATED") && p.contains("Bình")));
+
+        handler.handleTextMessage(bob, new TextMessage(
+                "{\"type\":\"WHEEL_LEAVE\",\"groupId\":\"" + groupA + "\"}"
+        ));
+        String lastAlice = alice.sentPayloads.get(alice.sentPayloads.size() - 1);
+        assertTrue(lastAlice.contains("WHEEL_VIEWERS_UPDATED") && !lastAlice.contains("Bình"));
     }
 }
