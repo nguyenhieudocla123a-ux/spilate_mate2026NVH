@@ -118,6 +118,68 @@ export interface BankLookupDto {
   demoMode: boolean;
 }
 
+export interface NotificationItemDto {
+  id: string;
+  groupId: string;
+  groupName: string;
+  actorName: string;
+  action: string;
+  message: string;
+  createdAt: string;
+}
+
+export interface ActivityLogDto {
+  id: string;
+  actorName: string;
+  action: string;
+  description: string;
+  createdAt: string;
+}
+
+function toCleanHttpError(status: number, rawBody: string): string {
+  const trimmed = (rawBody || '').trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { message?: string; error?: string };
+      const msg = (parsed.message || '').trim();
+      const genericErrors = new Set([
+        'Internal Server Error',
+        'Bad Request',
+        'Unauthorized',
+        'Forbidden',
+        'Not Found',
+        'No message available',
+      ]);
+      if (
+        msg &&
+        !genericErrors.has(msg) &&
+        !msg.includes('/api/') &&
+        !msg.includes('Exception')
+      ) {
+        return msg;
+      }
+    } catch {
+      // Ignore malformed JSON body
+    }
+  } else if (trimmed && trimmed.length < 160 && !trimmed.startsWith('<') && !trimmed.includes('Exception')) {
+    return trimmed;
+  }
+
+  if (status === 401 || status === 403) {
+    return 'Phiên đăng nhập đã hết hạn hoặc bạn chưa có quyền thực hiện.';
+  }
+  if (status === 404) {
+    return 'Không tìm thấy dữ liệu phù hợp.';
+  }
+  if (status === 400) {
+    return 'Thông tin chưa hợp lệ, vui lòng kiểm tra lại.';
+  }
+  if (status >= 500) {
+    return 'Máy chủ đang xử lý chưa trôi, vui lòng thử lại sau.';
+  }
+  return 'Có sự cố kết nối, vui lòng thử lại.';
+}
+
 async function request<T>(path: string, token: string | null, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -148,7 +210,7 @@ async function request<T>(path: string, token: string | null, options: RequestIn
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    throw new Error(toCleanHttpError(res.status, text));
   }
   return res.json() as Promise<T>;
 }
@@ -302,6 +364,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  sendWheelInvite: (
+    token: string,
+    groupId: string,
+    payload: { hostName: string; hostAvatarUrl?: string }
+  ) =>
+    request<{ id: string; message: string }>(`/groups/${groupId}/wheel/invite`, token, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listNotifications: (token: string) =>
+    request<NotificationItemDto[]>('/notifications', token),
+
+  listGroupActivities: (token: string, groupId: string) =>
+    request<ActivityLogDto[]>(`/groups/${groupId}/activities`, token),
 
   scanReceipt: (token: string, base64Image: string, mimeType = 'image/jpeg') =>
     request<ScannedReceiptDto>('/ai/scan-receipt', token, {

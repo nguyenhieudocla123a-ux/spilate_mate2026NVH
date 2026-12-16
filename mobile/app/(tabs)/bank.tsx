@@ -15,16 +15,22 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import QRCode from 'react-native-qrcode-svg';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { LucianButton } from '@/components/LucianComponents';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { NotificationBellButton } from '@/components/NotificationBellButton';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { MascotMood, SplitMateMascot } from '@/components/SplitMateMascot';
 import { MascotModal } from '@/components/MascotModal';
 import { playSfx } from '@/services/sound';
 import { useAuth } from '@/context/AuthContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { api } from '@/services/api';
-import { cardShadow, Theme, VIETNAM_BANKS } from '@/constants/Theme';
+import { Theme, VIETNAM_BANKS } from '@/constants/Theme';
+import { buildVietQrPayload } from '@/utils/vietqr';
 
 export default function BankSetupScreen() {
   const { token, user, setUser } = useAuth();
+  const { colors, shadowStyle, isDark } = useAppTheme();
   const [selectedBin, setSelectedBin] = useState(user?.bankBin || '970436');
   const [accountNo, setAccountNo] = useState(user?.bankAccountNo || '1012345678');
   const [accountName, setAccountName] = useState(user?.bankAccountName || 'NGUYEN VAN AN');
@@ -219,34 +225,53 @@ export default function BankSetupScreen() {
   };
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
       <MintVioletBackdrop subtle />
-      <SafeAreaView style={styles.container} edges={['left', 'right']}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
         <ScrollView
           style={styles.container}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
+          {/* Seamless Inline Header synced with Screen Backdrop */}
+          <View style={styles.inlineHeaderRow}>
+            <Text style={[styles.inlineHeaderTitle, { color: colors.text }]}>Ngân hàng</Text>
+            <View style={styles.inlineHeaderActions}>
+              <ThemeToggleButton size={36} />
+              <NotificationBellButton size={36} />
+            </View>
+          </View>
+
           {/* ZONE 1: Virtual Bank & VietQR Card */}
-          <Animated.View entering={FadeInDown.duration(280).springify()} style={[styles.bankCardWrap, cardShadow]}>
-            <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
-              <Defs>
-                <LinearGradient id="bankCardGrad" x1="0" y1="0" x2="1" y2="1">
-                  <Stop offset="0%" stopColor={selectedBank.brandColor} />
-                  <Stop offset="58%" stopColor={selectedBank.brandColor} stopOpacity="0.92" />
-                  <Stop offset="100%" stopColor="#0F172A" />
-                </LinearGradient>
-                <LinearGradient id="cardSheen" x1="0" y1="0" x2="1" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
-                  <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.03" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                </LinearGradient>
-              </Defs>
-              <Rect x="0" y="0" width="100%" height="100%" rx={26} fill="url(#bankCardGrad)" />
-              <Circle cx="92%" cy="14%" r="76" fill="url(#cardSheen)" />
-              <Circle cx="82%" cy="22%" r="48" fill="#FFFFFF" fillOpacity="0.05" />
-              <Circle cx="10%" cy="92%" r="54" fill="#FFFFFF" fillOpacity="0.06" />
-            </Svg>
+          <Animated.View
+            entering={FadeInDown.duration(280).springify()}
+            style={[
+              styles.bankCardWrap,
+              shadowStyle,
+              isDark && { borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.14)' },
+            ]}
+          >
+            {isDark ? (
+              <Image
+                source={require('@/assets/images/twilight-hero-v5.png')}
+                style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
+                resizeMode="cover"
+              />
+            ) : (
+              <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+                <Defs>
+                  <LinearGradient id="bankCardGrad" x1="0" y1="0" x2="1" y2="1">
+                    <Stop offset="0%" stopColor={selectedBank.brandColor} />
+                    <Stop offset="58%" stopColor={selectedBank.brandColor} stopOpacity="0.92" />
+                    <Stop offset="100%" stopColor="#0F172A" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x="0" y="0" width="100%" height="100%" rx={26} fill="url(#bankCardGrad)" />
+                <Circle cx="82%" cy="22%" r="48" fill="#FFFFFF" fillOpacity="0.06" />
+                <Circle cx="10%" cy="92%" r="54" fill="#FFFFFF" fillOpacity="0.06" />
+              </Svg>
+            )}
 
             <View style={styles.bankCardInner}>
               <View style={styles.bankCardTop}>
@@ -310,25 +335,29 @@ export default function BankSetupScreen() {
           </Animated.View>
 
           {/* ZONE 2: Auto Bank Account Lookup & Name Auto-fill */}
-          <Animated.View entering={FadeInDown.delay(60).duration(280).springify()} style={[styles.formCard, cardShadow]}>
+          <Animated.View
+            entering={FadeInDown.delay(60).duration(280).springify()}
+            style={[styles.formCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
             <View style={styles.inputGroup}>
               <View style={styles.accountLabelRow}>
                 <View style={styles.accountTitleLeft}>
-                  <Text style={styles.label}>Số tài khoản ({selectedBank.shortName})</Text>
+                  <Text style={[styles.label, { color: colors.textMuted }]}>
+                    Số tài khoản ({selectedBank.shortName})
+                  </Text>
                   {lookupMood === 'loading' ? (
-                    <View style={styles.inlineChipLoading}>
-                      <ActivityIndicator size={11} color={Theme.champagne600} />
-                      <Text style={styles.inlineChipLoadingText}>Đang tra...</Text>
+                    <View style={[styles.inlineChipLoading, { backgroundColor: colors.champagne100 }]}>
+                      <ActivityIndicator size={11} color={colors.champagne600} />
+                      <Text style={[styles.inlineChipLoadingText, { color: colors.champagne600 }]}>Đang tra...</Text>
                     </View>
                   ) : isCurrentVerified ? (
-                    <View style={styles.inlineChipOk}>
-                      <Ionicons name="checkmark-circle" size={12} color={Theme.primaryDark} />
-                      <Text style={styles.inlineChipOkText}>NAPAS</Text>
+                    <View style={[styles.inlineChipOk, { backgroundColor: colors.primaryLight }]}>
+                      <Ionicons name="checkmark-circle" size={12} color={colors.primaryDark} />
+                      <Text style={[styles.inlineChipOkText, { color: colors.primaryDark }]}>NAPAS</Text>
                     </View>
                   ) : null}
                 </View>
 
-                {/* Option A: Matey standing cleanly inside the card above the input border */}
                 <Pressable
                   sfx="tap"
                   disabled={lookupMood !== 'error'}
@@ -346,20 +375,24 @@ export default function BankSetupScreen() {
                 style={[
                   styles.input,
                   styles.tabular,
-                  lookupMood === 'success' && styles.inputSuccessTint,
-                  lookupMood === 'error' && styles.inputError,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+                  lookupMood === 'success' && {
+                    borderColor: colors.primary,
+                    backgroundColor: colors.primaryLight,
+                  },
+                  lookupMood === 'error' && { borderColor: colors.error },
                 ]}
                 value={accountNo}
                 onChangeText={handleChangeAccountNo}
                 keyboardType="number-pad"
                 placeholder="Nhập số tài khoản..."
-                placeholderTextColor={Theme.textLight}
+                placeholderTextColor={colors.textLight}
               />
 
               {lookupMood === 'error' && lookupMessage ? (
                 <View style={styles.inlineErrorRow}>
-                  <Ionicons name="alert-circle" size={14} color={Theme.error} />
-                  <Text style={styles.inlineErrorText} numberOfLines={2}>
+                  <Ionicons name="alert-circle" size={14} color={colors.error} />
+                  <Text style={[styles.inlineErrorText, { color: colors.error }]} numberOfLines={2}>
                     {lookupMessage}
                   </Text>
                 </View>
@@ -368,11 +401,11 @@ export default function BankSetupScreen() {
 
             <View style={styles.inputGroup}>
               <View style={styles.labelRow}>
-                <Text style={styles.label}>Tên chủ tài khoản</Text>
+                <Text style={[styles.label, { color: colors.textMuted }]}>Tên chủ tài khoản</Text>
                 {isCurrentVerified ? (
                   <View style={styles.verifiedTagRow}>
-                    <Ionicons name="checkmark" size={14} color={Theme.primaryDark} />
-                    <Text style={styles.autoFillHint}>Matey đã xác thực</Text>
+                    <Ionicons name="checkmark" size={14} color={colors.primaryDark} />
+                    <Text style={[styles.autoFillHint, { color: colors.primaryDark }]}>Matey đã xác thực</Text>
                   </View>
                 ) : null}
               </View>
@@ -381,76 +414,87 @@ export default function BankSetupScreen() {
                   style={[
                     styles.input,
                     styles.ownerInputPad,
-                    isCurrentVerified && styles.inputVerifiedSoft,
+                    { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+                    isCurrentVerified && {
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: colors.primaryLight,
+                    },
                   ]}
                   value={accountName}
                   onChangeText={setAccountName}
                   autoCapitalize="characters"
                   placeholder="Tự động điền khi khớp STK"
-                  placeholderTextColor={Theme.textLight}
+                  placeholderTextColor={colors.textLight}
                 />
                 {isCurrentVerified ? (
                   <Ionicons
                     name="checkmark"
                     size={18}
-                    color={Theme.primaryDark}
+                    color={colors.primaryDark}
                     style={styles.ownerCheckIcon}
                   />
                 ) : null}
               </View>
             </View>
 
-            <Pressable
-              sfx="none"
-              style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}
+            <LucianButton
+              variant="primary"
+              icon="checkmark-circle"
+              label="Lưu thông tin VietQR"
               onPress={handleSave}
-            >
-              <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-              <Text style={styles.saveBtnText}>Lưu thông tin VietQR</Text>
-            </Pressable>
+            />
           </Animated.View>
 
           {/* ZONE 3: Logo Bank Picker (24 Banks + Search) */}
-          <Animated.View entering={FadeInDown.delay(110).duration(300).springify()} style={[styles.formCard, cardShadow]}>
+          <Animated.View
+            entering={FadeInDown.delay(110).duration(300).springify()}
+            style={[styles.formCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
             <View style={styles.bankHeaderRow}>
-              <Text style={styles.sectionTitle}>Chọn ngân hàng ({VIETNAM_BANKS.length})</Text>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                Chọn ngân hàng ({VIETNAM_BANKS.length})
+              </Text>
               {!bankQuery.trim() && (
                 <Pressable
                   hitSlop={8}
                   sfx="pop"
                   onPress={() => setShowAllBanks((prev) => !prev)}
-                  style={({ pressed }) => [styles.expandBtn, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.expandBtn,
+                    { backgroundColor: colors.champagne100 },
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={styles.expandBtnText}>
+                  <Text style={[styles.expandBtnText, { color: colors.champagne600 }]}>
                     {showAllBanks ? 'Thu gọn' : `Xem tất cả (${VIETNAM_BANKS.length})`}
                   </Text>
                   <Ionicons
                     name={showAllBanks ? 'chevron-up' : 'chevron-down'}
                     size={14}
-                    color={Theme.champagne600}
+                    color={colors.champagne600}
                   />
                 </Pressable>
               )}
             </View>
 
-            <View style={styles.searchBox}>
-              <Ionicons name="search-outline" size={16} color={Theme.textLight} />
+            <View style={[styles.searchBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+              <Ionicons name="search-outline" size={16} color={colors.textLight} />
               <TextInput
-                style={styles.searchInput}
+                style={[styles.searchInput, { color: colors.text }]}
                 value={bankQuery}
                 onChangeText={setBankQuery}
                 placeholder="Tìm nhanh: VCB, Agribank, Sacombank, Timo..."
-                placeholderTextColor={Theme.textLight}
+                placeholderTextColor={colors.textLight}
               />
               {bankQuery.length > 0 && (
                 <Pressable hitSlop={8} onPress={() => setBankQuery('')}>
-                  <Ionicons name="close-circle" size={17} color={Theme.textLight} />
+                  <Ionicons name="close-circle" size={17} color={colors.textLight} />
                 </Pressable>
               )}
             </View>
 
             {visibleBanks.length === 0 ? (
-              <Text style={styles.emptyBankText}>Không tìm thấy ngân hàng phù hợp</Text>
+              <Text style={[styles.emptyBankText, { color: colors.textMuted }]}>Không tìm thấy ngân hàng phù hợp</Text>
             ) : (
               <View style={styles.bankLogoGrid}>
                 {visibleBanks.map((bank) => {
@@ -465,9 +509,10 @@ export default function BankSetupScreen() {
                       <View
                         style={[
                           styles.bankTileInner,
+                          { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
                           active && {
                             borderColor: bank.brandColor,
-                            backgroundColor: Theme.primaryLight,
+                            backgroundColor: colors.primaryLight,
                           },
                         ]}
                       >
@@ -475,7 +520,11 @@ export default function BankSetupScreen() {
                           <Image source={{ uri: bank.logoUrl }} style={styles.bankTileLogo} resizeMode="contain" />
                         </View>
                         <Text
-                          style={[styles.bankTileCode, active && { color: bank.brandColor }]}
+                          style={[
+                            styles.bankTileCode,
+                            { color: colors.textMuted },
+                            active && { color: isDark ? colors.primary : bank.brandColor },
+                          ]}
                           numberOfLines={1}
                         >
                           {bank.shortName}
@@ -491,22 +540,48 @@ export default function BankSetupScreen() {
 
         {/* Personal VietQR Preview Modal */}
         <Modal visible={showQrModal} transparent animationType="fade">
-          <Pressable style={styles.modalBackdrop} onPress={() => setShowQrModal(false)}>
-            <Animated.View entering={ZoomIn.springify()} style={[styles.qrModalCard, cardShadow]}>
+          <Pressable
+            style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}
+            onPress={() => setShowQrModal(false)}
+          >
+            <Animated.View
+              entering={ZoomIn.springify()}
+              style={[styles.qrModalCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+            >
               <View style={styles.modalBankRow}>
                 <Image source={{ uri: selectedBank.logoUrl }} style={styles.modalBankLogo} resizeMode="contain" />
-                <Text style={styles.modalTitle}>{selectedBank.name}</Text>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>{selectedBank.name}</Text>
               </View>
-              <View style={styles.qrFrame}>
-                <QRCode
-                  value={`VIETQR:${selectedBank.bin}:${accountNo}:${accountName}`}
-                  size={190}
-                />
+              <View style={[styles.qrFrame, { borderColor: colors.border }]}>
+                {(() => {
+                  const qrPayload = buildVietQrPayload({
+                    bankBin: selectedBank.bin,
+                    accountNo,
+                    description: `SplitMate ${accountName || ''}`.trim(),
+                  });
+                  return qrPayload ? (
+                    <QRCode
+                      value={qrPayload}
+                      size={196}
+                      backgroundColor="#FFFFFF"
+                      color="#111827"
+                      quietZone={8}
+                      ecl="M"
+                    />
+                  ) : (
+                    <Text style={{ color: '#64748B', fontSize: 12, fontWeight: '600', padding: 16 }}>
+                      Vui lòng nhập số tài khoản hợp lệ để tạo mã VietQR
+                    </Text>
+                  );
+                })()}
               </View>
-              <Text style={[styles.modalAcc, styles.tabular]}>{accountNo}</Text>
-              <Text style={styles.modalOwner}>{accountName.toUpperCase()}</Text>
-              <Pressable style={styles.closeModalBtn} onPress={() => setShowQrModal(false)}>
-                <Text style={styles.closeModalText}>Đóng</Text>
+              <Text style={[styles.modalAcc, styles.tabular, { color: colors.text }]}>{accountNo}</Text>
+              <Text style={[styles.modalOwner, { color: colors.textMuted }]}>{accountName.toUpperCase()}</Text>
+              <Pressable
+                style={[styles.closeModalBtn, { backgroundColor: colors.surfaceSubtle }]}
+                onPress={() => setShowQrModal(false)}
+              >
+                <Text style={[styles.closeModalText, { color: colors.text }]}>Đóng</Text>
               </Pressable>
             </Animated.View>
           </Pressable>
@@ -527,7 +602,23 @@ export default function BankSetupScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Theme.background },
   container: { flex: 1, backgroundColor: 'transparent' },
-  content: { padding: 16, gap: 14, paddingBottom: 108 },
+  content: { paddingHorizontal: 16, paddingTop: 6, gap: 14, paddingBottom: 108 },
+  inlineHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  inlineHeaderTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  inlineHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   bankCardWrap: { borderRadius: 26, overflow: 'hidden' },
   bankCardInner: { padding: 20, gap: 18 },
   bankCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
@@ -612,10 +703,8 @@ const styles = StyleSheet.create({
   },
   qrOpenText: { fontSize: 12, fontWeight: '800', color: Theme.text },
   formCard: {
-    backgroundColor: Theme.card,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 22,
+    borderWidth: 1,
     padding: 16,
     gap: 12,
   },
@@ -625,7 +714,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: Theme.text },
+  sectionTitle: { fontSize: 15, fontWeight: '800' },
   expandBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -633,32 +722,27 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 99,
-    backgroundColor: Theme.champagne100,
   },
-  expandBtnText: { fontSize: 11, fontWeight: '800', color: Theme.champagne600 },
+  expandBtnText: { fontSize: 11, fontWeight: '700' },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    backgroundColor: Theme.background,
   },
   searchInput: {
     flex: 1,
     minWidth: 0,
     fontSize: 13,
     fontWeight: '600',
-    color: Theme.text,
     paddingVertical: 2,
   },
   emptyBankText: {
     fontSize: 12,
     fontWeight: '600',
-    color: Theme.textMuted,
     textAlign: 'center',
     paddingVertical: 8,
   },
@@ -677,10 +761,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
     paddingHorizontal: 4,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: Theme.border,
-    backgroundColor: Theme.background,
+    borderRadius: 14,
+    borderWidth: 1,
     gap: 4,
   },
   bankTileLogoBox: {
@@ -693,7 +775,7 @@ const styles = StyleSheet.create({
     padding: 3,
   },
   bankTileLogo: { width: 30, height: 26 },
-  bankTileCode: { fontSize: 11, fontWeight: '800', color: Theme.textMuted },
+  bankTileCode: { fontSize: 11, fontWeight: '700' },
   inputGroup: { gap: 6 },
   labelRow: {
     flexDirection: 'row',
@@ -701,38 +783,33 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  label: { fontSize: 12, fontWeight: '700', color: Theme.textMuted },
-  autoFillHint: { fontSize: 11, fontWeight: '800', color: Theme.primaryDark },
+  label: { fontSize: 12, fontWeight: '700' },
+  autoFillHint: { fontSize: 11, fontWeight: '700' },
   inlineChipLoading: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: Theme.champagne100,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 99,
   },
-  inlineChipLoadingText: { fontSize: 10, fontWeight: '800', color: Theme.champagne600 },
+  inlineChipLoadingText: { fontSize: 10, fontWeight: '700' },
   inlineChipOk: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: Theme.primaryLight,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 99,
   },
-  inlineChipOkText: { fontSize: 10, fontWeight: '800', color: Theme.primaryDark },
+  inlineChipOkText: { fontSize: 10, fontWeight: '700' },
   input: {
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
     fontWeight: '700',
-    color: Theme.text,
-    backgroundColor: Theme.background,
   },
   inputSuccess: {
     borderColor: Theme.primary,
@@ -804,51 +881,45 @@ const styles = StyleSheet.create({
   saveBtn: {
     flexDirection: 'row',
     gap: 6,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 4,
-    borderBottomColor: Theme.primaryDark,
     paddingVertical: 14,
-    borderRadius: 16,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
   },
-  saveBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
+  saveBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   tabular: { fontVariant: ['tabular-nums'] },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(30, 27, 75, 0.55)',
     justifyContent: 'center',
     padding: 24,
   },
   qrModalCard: {
-    backgroundColor: Theme.card,
-    borderRadius: 28,
+    borderRadius: 26,
+    borderWidth: 1,
     padding: 24,
     alignItems: 'center',
     gap: 10,
   },
   modalBankRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   modalBankLogo: { width: 28, height: 28 },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: Theme.text },
+  modalTitle: { fontSize: 17, fontWeight: '800' },
   qrFrame: {
     padding: 14,
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderWidth: 1,
     marginVertical: 4,
   },
-  modalAcc: { fontSize: 18, fontWeight: '900', color: Theme.text },
-  modalOwner: { fontSize: 12, fontWeight: '700', color: Theme.textMuted },
+  modalAcc: { fontSize: 18, fontWeight: '800' },
+  modalOwner: { fontSize: 12, fontWeight: '700' },
   closeModalBtn: {
     width: '100%',
     paddingVertical: 12,
     borderRadius: 14,
-    backgroundColor: Theme.background,
     alignItems: 'center',
     marginTop: 6,
   },
-  closeModalText: { fontSize: 14, fontWeight: '800', color: Theme.text },
-  pressed: { opacity: 0.85 },
+  closeModalText: { fontSize: 14, fontWeight: '700' },
+  pressed: { opacity: 0.84 },
 });

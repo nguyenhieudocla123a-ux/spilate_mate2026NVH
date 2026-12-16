@@ -1,13 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, Image, ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Dimensions,
+  Image,
+  ImageSourcePropType,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { LucianButton, LucianFloatingBuddy, LucianSegmentedControl, LucianToggle } from '@/components/LucianComponents';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { NotificationBellButton } from '@/components/NotificationBellButton';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { UserAvatar } from '@/components/UserAvatar';
 import { playSfx, useSoundEnabled } from '@/services/sound';
-import Svg, { Circle, Defs, G, LinearGradient, Path, Polygon, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
+import Svg, {
+  Circle,
+  Defs,
+  G,
+  LinearGradient,
+  Path,
+  Polygon,
+  RadialGradient,
+  Stop,
+  Text as SvgText,
+} from 'react-native-svg';
 import Animated, {
   Easing,
   FadeInDown,
@@ -16,6 +40,7 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withRepeat,
   withSequence,
   withSpring,
@@ -24,9 +49,13 @@ import Animated, {
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/context/AuthContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { api, GroupMemberDto } from '@/services/api';
 import { realtimeManager, useGroupRealtime, WheelViewer } from '@/services/realtime';
-import { cardShadow, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
+import { Theme } from '@/constants/Theme';
+
+const TWILIGHT_WHEEL_GLOW = require('@/assets/images/twilight-wheel-halo-v5.png');
+const LUCKY_CHARM_PROP = require('@/assets/images/prop-charm-kawaii.png');
 
 type WheelGroupItem = {
   id: string;
@@ -43,17 +72,32 @@ const DEMO_WHEEL_GROUPS: WheelGroupItem[] = [
 ];
 
 const SCREEN_W = Dimensions.get('window').width;
-const STAGE_W = Math.min(360, SCREEN_W - 20);
-const STAGE_H = STAGE_W + 22;
-const SIZE = Math.min(218, Math.max(186, STAGE_W - 130));
+const SIZE = Math.min(284, Math.max(248, SCREEN_W - 72));
 const RADIUS = SIZE / 2;
-const WHEEL_R = RADIUS - 14;
-const ORBIT_R = RADIUS + 35;
-const STAGE_CX = STAGE_W / 2;
-const STAGE_CY = STAGE_H / 2 - 4;
+const WHEEL_R = RADIUS - 2;
 
 type BillMode = '100' | '50' | '0' | 'CUSTOM';
+type SpeedOption = 1 | 1.5 | 2;
 type MciName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+
+interface FloatingEmojiParticle {
+  id: string;
+  emoji: string;
+  offsetX: number;
+  driftX: number;
+  riseHeight: number;
+}
+
+interface BurstConfettiPiece {
+  id: string;
+  angleDeg: number;
+  distance: number;
+  size: number;
+  color: string;
+  spinDeg: number;
+}
+
+const QUICK_EMOTES = ['🔥', '👍', '😂', '😮', '❤️'] as const;
 
 const STICKERS = {
   shibaCash: require('@/assets/images/stickers/shiba-cash.png'),
@@ -88,7 +132,7 @@ const JOKES_FULL: ((name: string) => WinnerJoke)[] = [
   (name) => ({
     sticker: STICKERS.shibaCash,
     badgeIcon: 'diamond-stone',
-    color: '#FFB800',
+    color: '#F59E0B',
     tag: 'CHỦ TỊCH LỘ DIỆN',
     line: `${name} ơi, ví dày thế này không bao cả bàn hơi phí!`,
   }),
@@ -130,7 +174,7 @@ const JOKES_FULL: ((name: string) => WinnerJoke)[] = [
   (name) => ({
     sticker: STICKERS.pandaNoodle,
     badgeIcon: 'wallet-outline',
-    color: '#0F172A',
+    color: '#6366F1',
     tag: 'CUỐI THÁNG ĂN MÌ TÔM',
     line: `Bao xong bữa này ${name} chính thức kết thân với mì ly cả tuần!`,
   }),
@@ -182,7 +226,7 @@ const JOKES_PARTIAL: ((name: string, pct: string) => WinnerJoke)[] = [
   (name, pct) => ({
     sticker: STICKERS.chickDrumstick,
     badgeIcon: 'food-drumstick-outline',
-    color: '#FFB800',
+    color: '#F59E0B',
     tag: 'NO BỤNG ĐỠ VÍ',
     line: `${name} chịu ${pct} thôi, vừa được gặm đùi gà vừa đỡ xót!`,
   }),
@@ -231,7 +275,7 @@ function slicePath(cx: number, cy: number, r: number, startAngle: number, endAng
   return `M ${cx} ${cy} L ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y} Z`;
 }
 
-function buildWheelSegments(members: string[], weightsMap: Record<string, number>) {
+function buildWheelSegments(members: string[], weightsMap: Record<string, number>, palette: string[]) {
   const safeMembers = members.length > 0 ? members : ['Thành viên'];
   const totalWeight = safeMembers.reduce((sum, m) => sum + (weightsMap[m] || 1), 0);
   let cursor = 0;
@@ -246,104 +290,307 @@ function buildWheelSegments(members: string[], weightsMap: Record<string, number
       start: cursor,
       end: cursor + sweep,
       mid: cursor + sweep / 2,
-      color: LUXE_SLICE_COLORS[i % LUXE_SLICE_COLORS.length],
+      color: palette[i % palette.length],
     };
     cursor += sweep;
     return seg;
   });
 }
 
-function getOrbitAngleDeg(index: number, total: number): number {
-  if (total <= 1) return 52;
-  if (total === 2) return index === 0 ? -56 : 56;
-  if (total === 3) return [-58, 58, 180][index] ?? 180;
-  return 42 + (index * 276) / (total - 1);
-}
-
-function OrbitMemberBubble({
-  name,
-  avatarUrl,
-  isAdmin,
-  isWatching,
-  isWinner,
-  isMe,
-  weight,
-  accentColor,
-  left,
-  top,
-  index,
-  onPress,
+function FloatingReactionParticle({
+  particle,
+  onDone,
 }: {
-  name: string;
-  avatarUrl?: string;
-  isAdmin: boolean;
-  isWatching: boolean;
-  isWinner: boolean;
-  isMe: boolean;
-  weight: number;
-  accentColor: string;
-  left: number;
-  top: number;
-  index: number;
-  onPress: () => void;
+  particle: FloatingEmojiParticle;
+  onDone: (id: string) => void;
 }) {
-  const bob = useSharedValue(0);
+  const progress = useSharedValue(0);
 
   useEffect(() => {
-    const duration = 1450 + (index % 3) * 260;
-    bob.value = withRepeat(
-      withSequence(
-        withTiming(-3.5, { duration, easing: Easing.inOut(Easing.ease) }),
-        withTiming(3.5, { duration, easing: Easing.inOut(Easing.ease) })
-      ),
-      -1,
-      true
+    progress.value = withTiming(
+      1,
+      { duration: 1650, easing: Easing.out(Easing.cubic) },
+      (finished) => {
+        if (finished) {
+          runOnJS(onDone)(particle.id);
+        }
+      }
     );
-  }, [bob, index]);
+  }, [onDone, particle.id, progress]);
 
-  const bobStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: bob.value }, { scale: isWinner ? 1.12 : 1 }],
-  }));
-
-  const shortName = name.trim().split(/\s+/).slice(-1)[0] || name;
-  const label = isMe ? `${shortName} (Bạn)` : shortName;
+  const style = useAnimatedStyle(() => {
+    const p = progress.value;
+    const opacity = p < 0.16 ? p / 0.16 : p > 0.68 ? Math.max(0, (1 - p) / 0.32) : 1;
+    const scale = p < 0.22 ? 0.65 + (p / 0.22) * 0.5 : 1.15 - p * 0.18;
+    const translateY = -p * particle.riseHeight;
+    const translateX = Math.sin(p * Math.PI * 2) * particle.driftX;
+    return {
+      opacity,
+      transform: [{ translateY }, { translateX }, { scale }],
+    };
+  });
 
   return (
-    <Animated.View style={[styles.orbitItemPos, { left, top }, bobStyle]}>
-      <Pressable style={styles.orbitPress} onPress={onPress}>
-        <View
-          style={[
-            styles.orbitRing,
-            { borderColor: isWinner ? Theme.warning : isWatching ? Theme.primary : accentColor },
-            isWatching && styles.orbitRingLive,
-            isWinner && styles.orbitRingWinner,
-          ]}
-        >
-          <UserAvatar name={name} avatarUrl={avatarUrl} size={40} radius={20} fontSize={16} />
-          {isAdmin ? (
-            <View style={styles.adminCrownBadge}>
-              <MaterialCommunityIcons name="crown" size={10} color="#FFFFFF" />
-            </View>
-          ) : null}
-          {isWatching ? <View style={styles.watchingDot} /> : null}
-          {weight > 1 ? (
-            <View style={styles.orbitMultBadge}>
-              <Text style={styles.orbitMultText}>{weight}x</Text>
-            </View>
-          ) : null}
-        </View>
-        <View
-          style={[
-            styles.orbitNamePill,
-            isWatching && styles.orbitNamePillLive,
-            isWinner && styles.orbitNamePillWinner,
-          ]}
-        >
-          <Text style={styles.orbitNameText} numberOfLines={1}>
-            {label}
-          </Text>
-        </View>
+    <Animated.View pointerEvents="none" style={[styles.floatingParticleWrap, { right: particle.offsetX }, style]}>
+      <Text style={styles.floatingParticleEmoji}>{particle.emoji}</Text>
+    </Animated.View>
+  );
+}
+
+function ShimmerSweep({ width = 140, delayMs = 2000 }: { width?: number; delayMs?: number }) {
+  const sweep = useSharedValue(0);
+
+  useEffect(() => {
+    sweep.value = withRepeat(
+      withSequence(
+        withDelay(delayMs, withTiming(1, { duration: 720, easing: Easing.inOut(Easing.ease) })),
+        withTiming(0, { duration: 0 })
+      ),
+      -1,
+      false
+    );
+  }, [delayMs, sweep]);
+
+  const sweepStyle = useAnimatedStyle(() => ({
+    opacity: sweep.value > 0.02 && sweep.value < 0.98 ? 0.42 : 0,
+    transform: [
+      { translateX: -36 + sweep.value * (width + 72) },
+      { rotate: '22deg' },
+    ],
+  }));
+
+  return <Animated.View pointerEvents="none" style={[styles.shimmerStreak, sweepStyle]} />;
+}
+
+function ConfettiBurstPieceView({
+  piece,
+  onDone,
+}: {
+  piece: BurstConfettiPiece;
+  onDone: (id: string) => void;
+}) {
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    progress.value = withTiming(
+      1,
+      { duration: 1150, easing: Easing.out(Easing.cubic) },
+      (finished) => {
+        if (finished) {
+          runOnJS(onDone)(piece.id);
+        }
+      }
+    );
+  }, [onDone, piece.id, progress]);
+
+  const style = useAnimatedStyle(() => {
+    const p = progress.value;
+    const rad = (piece.angleDeg * Math.PI) / 180;
+    const tx = Math.cos(rad) * piece.distance * p;
+    const ty = Math.sin(rad) * piece.distance * p + p * p * 36;
+    const opacity = p < 0.14 ? p / 0.14 : p > 0.65 ? Math.max(0, (1 - p) / 0.35) : 1;
+    const scale = 0.7 + Math.sin(p * Math.PI) * 0.45;
+    return {
+      opacity,
+      transform: [
+        { translateX: tx },
+        { translateY: ty },
+        { rotate: `${piece.spinDeg * p}deg` },
+        { scale },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.confettiBurstDot,
+        { width: piece.size, height: piece.size * 0.68, backgroundColor: piece.color },
+        style,
+      ]}
+    />
+  );
+}
+
+function SpringEmoteButton({ emoji, onPress }: { emoji: string; onPress: () => void }) {
+  const scaleSV = useSharedValue(1);
+
+  const btnStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scaleSV.value }],
+  }));
+
+  const handleTap = () => {
+    scaleSV.value = withSequence(
+      withTiming(0.8, { duration: 60 }),
+      withSpring(1.22, { damping: 9, stiffness: 320 }),
+      withSpring(1, { damping: 12, stiffness: 260 })
+    );
+    onPress();
+  };
+
+  return (
+    <Animated.View style={btnStyle}>
+      <Pressable hitSlop={8} style={styles.emoteBtn} onPress={handleTap}>
+        <Text style={styles.emoteEmoji}>{emoji}</Text>
       </Pressable>
+    </Animated.View>
+  );
+}
+
+/**
+ * Smooth animated progress bar + 1x/2x/3x selector card for member odds
+ */
+function SmoothMemberOddsRow({
+  name,
+  color,
+  percent,
+  weight,
+  isWatching,
+  isExcluded,
+  canToggleExclude,
+  onSelectWeight,
+  onToggleExclude,
+}: {
+  name: string;
+  color: string;
+  percent: number;
+  weight: number;
+  isWatching: boolean;
+  isExcluded: boolean;
+  canToggleExclude: boolean;
+  onSelectWeight: (w: number) => void;
+  onToggleExclude: () => void;
+}) {
+  const { colors, isDark } = useAppTheme();
+  const barPct = useSharedValue(isExcluded ? 0 : percent);
+
+  useEffect(() => {
+    barPct.value = withSpring(isExcluded ? 0 : percent, {
+      damping: 18,
+      stiffness: 200,
+    });
+  }, [barPct, isExcluded, percent]);
+
+  const barFillStyle = useAnimatedStyle(() => ({
+    width: `${Math.max(0, Math.min(100, barPct.value))}%`,
+  }));
+
+  return (
+    <Animated.View
+      layout={LinearTransition.springify()}
+      style={[
+        styles.smoothOddsCard,
+        {
+          backgroundColor: isExcluded
+            ? isDark
+              ? 'rgba(255, 255, 255, 0.03)'
+              : 'rgba(15, 23, 42, 0.03)'
+            : colors.surfaceSubtle,
+          borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : colors.border,
+          opacity: isExcluded ? 0.65 : 1,
+        },
+      ]}
+    >
+      <View style={styles.smoothOddsTopRow}>
+        <Pressable
+          sfx="pop"
+          disabled={!canToggleExclude && !isExcluded}
+          style={styles.smoothOddsIdentity}
+          onPress={onToggleExclude}
+        >
+          <View
+            style={[
+              styles.smoothColorAvatar,
+              { backgroundColor: isExcluded ? colors.textLight : color },
+            ]}
+          >
+            <Text style={styles.smoothColorInitial}>
+              {(name.trim()[0] || '?').toUpperCase()}
+            </Text>
+            {isWatching ? <View style={styles.watchingPip} /> : null}
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.smoothMemberName,
+                { color: colors.text },
+                isExcluded && { textDecorationLine: 'line-through', color: colors.textMuted },
+              ]}
+            >
+              {name}
+            </Text>
+            <Text style={[styles.smoothPctMeta, { color: isExcluded ? colors.error : colors.textMuted }]}>
+              {isExcluded ? 'Đã tạm loại • Chạm để thêm lại' : `Xác suất trúng: ${percent}%`}
+            </Text>
+          </View>
+        </Pressable>
+
+        {isExcluded ? (
+          <Pressable
+            sfx="pop"
+            style={[
+              styles.restoreMiniBtn,
+              { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
+            ]}
+            onPress={onToggleExclude}
+          >
+            <Ionicons name="refresh" size={13} color={colors.primaryDark} />
+            <Text style={[styles.restoreMiniText, { color: colors.primaryDark }]}>Vào lại</Text>
+          </Pressable>
+        ) : (
+          <View
+            style={[
+              styles.weightPillGroup,
+              { backgroundColor: isDark ? 'rgba(10, 9, 22, 0.55)' : 'rgba(124, 58, 237, 0.07)' },
+            ]}
+          >
+            {[1, 2, 3].map((w) => {
+              const active = weight === w;
+              return (
+                <Pressable
+                  key={w}
+                  sfx="pop"
+                  style={[
+                    styles.weightStepPill,
+                    active && {
+                      backgroundColor: color,
+                    },
+                  ]}
+                  onPress={() => onSelectWeight(w)}
+                >
+                  <Text
+                    style={[
+                      styles.weightStepText,
+                      { color: active ? '#FFFFFF' : colors.textMuted },
+                      active && { fontWeight: '800' },
+                    ]}
+                  >
+                    {w}x
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      {/* Smooth Liquid Probability Bar */}
+      <View
+        style={[
+          styles.probTrack,
+          { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.07)' },
+        ]}
+      >
+        <Animated.View
+          style={[
+            styles.probFill,
+            { backgroundColor: isExcluded ? 'transparent' : color },
+            barFillStyle,
+          ]}
+        />
+      </View>
     </Animated.View>
   );
 }
@@ -352,24 +599,47 @@ export default function WheelScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string }>();
   const { token, user } = useAuth();
+  const { colors, sliceColors, shadowStyle, isDark, mode, setMode } = useAppTheme();
+
   const [wheelGroups, setWheelGroups] = useState<WheelGroupItem[]>(DEMO_WHEEL_GROUPS);
   const [selectedGroupId, setSelectedGroupId] = useState(DEMO_WHEEL_GROUPS[0].id);
   const [billMode, setBillMode] = useState<BillMode>('100');
   const [customPercent, setCustomPercent] = useState('30');
+  const [speedMultiplier, setSpeedMultiplier] = useState<SpeedOption>(1);
   const [weights, setWeights] = useState<Record<string, number>>({});
+  const [excludedMembers, setExcludedMembers] = useState<string[]>([]);
   const [winner, setWinner] = useState<string | null>(null);
   const [winnerJoke, setWinnerJoke] = useState<WinnerJoke | null>(null);
   const [showWinnerModal, setShowWinnerModal] = useState(false);
+  const [showGroupSheet, setShowGroupSheet] = useState(false);
+  const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [spinning, setSpinning] = useState(false);
-  const [liveSpinBanner, setLiveSpinBanner] = useState<string | null>(null);
+  const [liveToast, setLiveToast] = useState<string | null>(null);
   const [wheelViewers, setWheelViewers] = useState<WheelViewer[]>([]);
+  const [particles, setParticles] = useState<FloatingEmojiParticle[]>([]);
+  const [confettiBurst, setConfettiBurst] = useState<BurstConfettiPiece[]>([]);
   const [soundEnabled, toggleSound] = useSoundEnabled();
+
   const lastJokeIdxRef = useRef(-1);
   const isRemoteSpinRef = useRef(false);
   const isSpinningRef = useRef(false);
   const isFocusedRef = useRef(false);
   const remoteWinnerRef = useRef<string | null>(null);
   const remoteModeRef = useRef<{ billMode: BillMode; customPercent: string } | null>(null);
+  const particleSeqRef = useRef(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showQuickToast = useCallback((msg: string) => {
+    setLiveToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setLiveToast(null), 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const loadWheelGroups = useCallback(() => {
     if (!token) return;
@@ -400,7 +670,7 @@ export default function WheelScreen() {
           return hydrated.some((h) => h.id === prev) ? prev : hydrated[0].id;
         });
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [token, params.groupId]);
 
   useEffect(() => {
@@ -419,10 +689,56 @@ export default function WheelScreen() {
     }, [loadWheelGroups])
   );
 
+  const selectedGroup = wheelGroups.find((g) => g.id === selectedGroupId) || wheelGroups[0];
+
+  const myShortName = useMemo(() => {
+    const raw = user?.name?.trim() || selectedGroup.members[0] || 'Bạn';
+    return raw.split(/\s+/).slice(-1)[0] || raw;
+  }, [user?.name, selectedGroup.members]);
+
+  const spawnReactionParticles = useCallback((emoji: string, burstCount = 2) => {
+    setParticles((prev) => {
+      const next = [...prev];
+      for (let i = 0; i < burstCount; i++) {
+        particleSeqRef.current += 1;
+        next.push({
+          id: `pt-${Date.now()}-${particleSeqRef.current}`,
+          emoji,
+          offsetX: 10 + (particleSeqRef.current % 4) * 14,
+          driftX: (particleSeqRef.current % 2 === 0 ? 1 : -1) * (10 + (particleSeqRef.current % 3) * 6),
+          riseHeight: 160 + (particleSeqRef.current % 4) * 26,
+        });
+      }
+      return next.slice(-18);
+    });
+  }, []);
+
+  const removeParticle = useCallback((id: string) => {
+    setParticles((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const fireWinnerConfetti = useCallback(() => {
+    const palette = [colors.primary, colors.cardDark, '#F59E0B', '#F43F5E', '#0EA5E9'];
+    const pieces: BurstConfettiPiece[] = Array.from({ length: 14 }, (_, i) => ({
+      id: `cb-${Date.now()}-${i}`,
+      angleDeg: i * (360 / 14) + ((i % 2) * 10 - 5),
+      distance: 105 + (i % 3) * 32,
+      size: 8 + (i % 3) * 2.5,
+      color: palette[i % palette.length],
+      spinDeg: (i % 2 === 0 ? 1 : -1) * (240 + (i % 3) * 90),
+    }));
+    setConfettiBurst(pieces);
+  }, [colors.cardDark, colors.primary]);
+
+  const removeConfettiPiece = useCallback((id: string) => {
+    setConfettiBurst((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
   const rotation = useSharedValue(0);
   const pointerRot = useSharedValue(0);
   const isSpinningSV = useSharedValue(false);
   const pulse = useSharedValue(1);
+  const liveDotPulse = useSharedValue(1);
 
   const playTick = () => {
     playSfx('wheelPeg');
@@ -433,12 +749,12 @@ export default function WheelScreen() {
   };
 
   useAnimatedReaction(
-    () => Math.floor(rotation.value / 20),
+    () => Math.floor(rotation.value / 18),
     (curr, prev) => {
       if (prev !== null && curr !== prev && isSpinningSV.value) {
         pointerRot.value = withSequence(
-          withTiming(-22, { duration: 40 }),
-          withSpring(0, { damping: 10, stiffness: 300 })
+          withTiming(-22, { duration: 38 }),
+          withSpring(0, { damping: 10, stiffness: 320 })
         );
         runOnJS(playTick)();
       }
@@ -448,19 +764,30 @@ export default function WheelScreen() {
   useEffect(() => {
     pulse.value = withRepeat(
       withSequence(
-        withTiming(1.07, { duration: 900, easing: Easing.inOut(Easing.ease) }),
-        withTiming(1, { duration: 900, easing: Easing.inOut(Easing.ease) })
+        withTiming(1.045, { duration: 1000, easing: Easing.inOut(Easing.ease) }),
+        withTiming(1, { duration: 1000, easing: Easing.inOut(Easing.ease) })
       ),
       -1,
       true
     );
-  }, [pulse]);
+    liveDotPulse.value = withRepeat(
+      withSequence(
+        withTiming(1.3, { duration: 850, easing: Easing.inOut(Easing.ease) }),
+        withTiming(0.85, { duration: 850, easing: Easing.inOut(Easing.ease) })
+      ),
+      -1,
+      true
+    );
+  }, [liveDotPulse, pulse]);
 
-  const selectedGroup = wheelGroups.find((g) => g.id === selectedGroupId) || wheelGroups[0];
+  const activeMembers = useMemo(() => {
+    const filtered = selectedGroup.members.filter((m) => !excludedMembers.includes(m));
+    return filtered.length > 0 ? filtered : selectedGroup.members;
+  }, [selectedGroup.members, excludedMembers]);
 
   const segments = useMemo(
-    () => buildWheelSegments(selectedGroup.members, weights),
-    [selectedGroup, weights]
+    () => buildWheelSegments(activeMembers, weights, sliceColors),
+    [activeMembers, weights, sliceColors]
   );
 
   const latestRef = useRef({
@@ -483,22 +810,93 @@ export default function WheelScreen() {
     transform: [{ scale: spinning ? 0.96 : pulse.value }],
   }));
 
+  const liveDotAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: liveDotPulse.value }],
+  }));
+
+  const spinDurationMs = useMemo(() => {
+    if (speedMultiplier === 2) return 1900;
+    if (speedMultiplier === 1.5) return 2750;
+    return 3800;
+  }, [speedMultiplier]);
+
   const handleSelectGroup = (groupId: string) => {
     if (spinning) return;
     playSfx('pop');
     setSelectedGroupId(groupId);
+    setExcludedMembers([]);
+    setShowGroupSheet(false);
     setWinner(null);
+    setLiveToast(null);
   };
 
-  const cycleMemberWeight = (name: string) => {
+  const setMemberWeight = (name: string, nextWeight: number) => {
     if (spinning) return;
-    playSfx('pop');
-    Haptics.selectionAsync().catch(() => {});
-    setWeights((prev) => {
-      const cur = prev[name] || 1;
-      const next = cur >= 3 ? 1 : cur + 1;
-      return { ...prev, [name]: next };
+    Haptics.selectionAsync().catch(() => { });
+    setWeights((prev) => ({ ...prev, [name]: nextWeight }));
+  };
+
+  const toggleExcludeMember = (name: string) => {
+    if (spinning) return;
+    Haptics.selectionAsync().catch(() => { });
+    setExcludedMembers((prev) => {
+      if (prev.includes(name)) {
+        return prev.filter((m) => m !== name);
+      }
+      const remainingCount = selectedGroup.members.filter((m) => !prev.includes(m) && m !== name).length;
+      if (remainingCount < 1) return prev;
+      return [...prev, name];
     });
+  };
+
+  const handleEliminateAndSpinNext = () => {
+    if (!winner || isSpinningRef.current) return;
+    const nextExcluded = excludedMembers.includes(winner)
+      ? excludedMembers
+      : [...excludedMembers, winner];
+    const remaining = selectedGroup.members.filter((m) => !nextExcluded.includes(m));
+
+    if (remaining.length === 0) {
+      setExcludedMembers([]);
+      setShowWinnerModal(false);
+      showQuickToast('Đã quay hết các thành viên — khôi phục đủ cả nhóm!');
+      return;
+    }
+
+    setExcludedMembers(nextExcluded);
+    setShowWinnerModal(false);
+
+    // If >= 2 members remain, spin immediately for the remaining members!
+    if (remaining.length >= 2) {
+      setTimeout(() => {
+        if (isSpinningRef.current) return;
+        isRemoteSpinRef.current = false;
+        remoteWinnerRef.current = null;
+        remoteModeRef.current = null;
+        const extraTurns = speedMultiplier === 2 ? 7 : 6;
+        const stopAngleDeg = Math.floor(Math.random() * 360);
+        const normalized = (360 - (stopAngleDeg % 360)) % 360;
+        const nextSegs = buildWheelSegments(remaining, weights, sliceColors);
+        const hit = nextSegs.find((s) => normalized >= s.start && normalized < s.end) || nextSegs[0];
+        showQuickToast(`Đã loại ${winner} • Quay tiếp ${remaining.length} người còn lại!`);
+        sendWheelSpinStart({
+          groupId: selectedGroup.id,
+          groupName: selectedGroup.name,
+          hostAvatarUrl: user?.avatarUrl,
+          spinnerName: user?.name || 'Thành viên',
+          billMode,
+          customPercent,
+          winnerName: hit.name,
+          extraSpins: extraTurns,
+          stopAngleDeg,
+          durationMs: spinDurationMs,
+          weights,
+        });
+        runWheelAnimation(extraTurns, stopAngleDeg, spinDurationMs);
+      }, 220);
+    } else {
+      showQuickToast(`Đã loại ${winner} • Còn lại duy nhất ${remaining[0]}!`);
+    }
   };
 
   const stepCustomPct = (delta: number) => {
@@ -537,22 +935,22 @@ export default function WheelScreen() {
     };
 
     if (activeBillMode === '0') {
-      const fn = pickNonRepeating(JOKES_FREE);
-      setWinnerJoke(fn(winnerLabel));
+      setWinnerJoke(pickNonRepeating(JOKES_FREE)(winnerLabel));
     } else if (activeBillMode === '100') {
-      const fn = pickNonRepeating(JOKES_FULL);
-      setWinnerJoke(fn(winnerLabel));
+      setWinnerJoke(pickNonRepeating(JOKES_FULL)(winnerLabel));
     } else {
-      const fn = pickNonRepeating(JOKES_PARTIAL);
-      setWinnerJoke(fn(winnerLabel, pctLabel));
+      setWinnerJoke(pickNonRepeating(JOKES_PARTIAL)(winnerLabel, pctLabel));
     }
 
-    setShowWinnerModal(true);
-    setLiveSpinBanner(null);
-    playWin();
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    spawnReactionParticles('🎉', 3);
+    spawnReactionParticles('🔥', 2);
+    fireWinnerConfetti();
 
-    // Persist spin result to backend (triggers WHEEL_SPIN_RESULT log/notification) if local user spun on a real group
+    setShowWinnerModal(true);
+    setLiveToast(null);
+    playWin();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+
     const remote = isRemoteSpinRef.current;
     isRemoteSpinRef.current = false;
     if (!remote && token && !curGroup.id.startsWith('demo-') && curGroup.memberDtos) {
@@ -565,24 +963,24 @@ export default function WheelScreen() {
             winnerMemberId: winnerDto.id,
             mode: backendMode,
           })
-          .catch(() => {});
+          .catch(() => { });
       }
     }
   };
 
-  const runWheelAnimation = (extraTurns: number, stopDeg: number, durationMs = 3800) => {
+  const runWheelAnimation = (extraTurns: number, stopDeg: number, durationMs = spinDurationMs) => {
     playSfx('wheelStart');
     isSpinningSV.value = true;
     isSpinningRef.current = true;
     setSpinning(true);
     setWinner(null);
     setShowWinnerModal(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => { });
     const currentBase = Math.ceil(rotation.value / 360) * 360;
     const target = currentBase + 360 * extraTurns + stopDeg;
     rotation.value = withTiming(
       target,
-      { duration: durationMs, easing: Easing.out(Easing.cubic) },
+      { duration: durationMs, easing: Easing.bezier(0.15, 0.85, 0.18, 1) },
       (finished) => {
         if (finished) {
           runOnJS(onSpinComplete)(target);
@@ -599,7 +997,9 @@ export default function WheelScreen() {
     winnerName?: string;
     extraSpins?: number;
     stopAngleDeg?: number;
-  }, durationMs = 3800) => {
+    durationMs?: number;
+    elapsedMs?: number;
+  }) => {
     const incomingMode: BillMode =
       ev.billMode === '100' || ev.billMode === '50' || ev.billMode === '0' || ev.billMode === 'CUSTOM'
         ? ev.billMode
@@ -614,9 +1014,12 @@ export default function WheelScreen() {
     }
     remoteModeRef.current = { billMode: incomingMode, customPercent: incomingPct };
     remoteWinnerRef.current = ev.winnerName || null;
-    setLiveSpinBanner(`${ev.actorName || 'Thành viên'} đang quay vòng quay!`);
+    showQuickToast(`${ev.actorName || 'Thành viên'} đang quay trực tiếp!`);
+    spawnReactionParticles('👀', 2);
     isRemoteSpinRef.current = true;
-    runWheelAnimation(ev.extraSpins || 6, ev.stopAngleDeg || 0, durationMs);
+    const totalMs = ev.durationMs || 3800;
+    const remainingMs = Math.max(850, totalMs - (ev.elapsedMs || 0));
+    runWheelAnimation(ev.extraSpins || 6, ev.stopAngleDeg || 0, remainingMs);
   };
 
   const { connected: wsConnected, sendWheelSpinStart } = useGroupRealtime(
@@ -625,9 +1028,7 @@ export default function WheelScreen() {
       if (ev.groupId !== latestRef.current.selectedGroup.id) return;
       if (ev.type === 'MEMBER_ADDED' || ev.type === 'MEMBER_REMOVED' || ev.type === 'GROUP_UPDATED') {
         loadWheelGroups();
-        if (ev.message) {
-          setLiveSpinBanner(ev.message);
-        }
+        if (ev.message) showQuickToast(ev.message);
         return;
       }
       if (ev.type === 'WHEEL_VIEWERS_UPDATED') {
@@ -637,17 +1038,22 @@ export default function WheelScreen() {
       if (!isFocusedRef.current) {
         return;
       }
+      if (ev.type === 'WHEEL_REACTION' && ev.emoji) {
+        spawnReactionParticles(ev.emoji, 2);
+        showQuickToast(`${ev.actorName || 'Thành viên'} vừa thả ${ev.emoji}`);
+        return;
+      }
       if (ev.type === 'WHEEL_INVITE' && !isSpinningRef.current && ev.message) {
-        setLiveSpinBanner(ev.message);
+        showQuickToast(ev.message);
         return;
       }
       if (ev.type === 'WHEEL_SPIN_RESULT' && !isSpinningRef.current && ev.message) {
-        setLiveSpinBanner(ev.message);
+        showQuickToast(ev.message);
         return;
       }
       if (ev.type === 'WHEEL_SPIN_START' && !isSpinningRef.current) {
         realtimeManager.consumeRecentSpin(ev.groupId);
-        applyRemoteSpin(ev, 3800);
+        applyRemoteSpin(ev);
       }
     }
   );
@@ -667,8 +1073,7 @@ export default function WheelScreen() {
       if (gid && !isSpinningRef.current) {
         const pending = realtimeManager.consumeRecentSpin(gid);
         if (pending) {
-          const remaining = Math.max(900, 3800 - pending.elapsedMs);
-          applyRemoteSpin(pending.event, remaining);
+          applyRemoteSpin({ ...pending.event, elapsedMs: pending.elapsedMs });
         }
       }
       return () => {
@@ -683,13 +1088,51 @@ export default function WheelScreen() {
 
   const handleBroadcastInvite = () => {
     playSfx('pop');
+    Haptics.selectionAsync().catch(() => { });
     realtimeManager.sendWheelInvite({
       groupId: selectedGroup.id,
       groupName: selectedGroup.name,
       hostName: user?.name || 'Thành viên',
       hostAvatarUrl: user?.avatarUrl,
     });
-    setLiveSpinBanner(`Đã gửi thông báo mời cả nhóm ${selectedGroup.name} xem quay trực tiếp!`);
+    Haptics.selectionAsync().catch(() => { });
+    const hostName = user?.name || 'Thành viên';
+    if (token && !selectedGroup.id.startsWith('demo-')) {
+      api
+        .sendWheelInvite(token, selectedGroup.id, {
+          hostName,
+          hostAvatarUrl: user?.avatarUrl,
+        })
+        .catch(() => {
+          realtimeManager.sendWheelInvite({
+            groupId: selectedGroup.id,
+            groupName: selectedGroup.name,
+            hostName,
+            hostAvatarUrl: user?.avatarUrl,
+          });
+        });
+    } else {
+      realtimeManager.sendWheelInvite({
+        groupId: selectedGroup.id,
+        groupName: selectedGroup.name,
+        hostName,
+        hostAvatarUrl: user?.avatarUrl,
+      });
+    }
+    showQuickToast(`Đã gửi lời mời xem live đến nhóm ${selectedGroup.name}`);
+    spawnReactionParticles('🔔', 1);
+  };
+
+  const handleQuickEmote = (emoji: string) => {
+    playSfx('pop');
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+    spawnReactionParticles(emoji, 2);
+    realtimeManager.sendWheelReaction({
+      groupId: selectedGroup.id,
+      actorName: user?.name || myShortName,
+      hostAvatarUrl: user?.avatarUrl,
+      emoji,
+    });
   };
 
   const handleSpin = () => {
@@ -697,11 +1140,11 @@ export default function WheelScreen() {
     isRemoteSpinRef.current = false;
     remoteWinnerRef.current = null;
     remoteModeRef.current = null;
-    setLiveSpinBanner(null);
-    const extraTurns = 6;
+    setLiveToast(null);
+    const extraTurns = speedMultiplier === 2 ? 7 : 6;
     const stopAngleDeg = Math.floor(Math.random() * 360);
     const normalized = (360 - (stopAngleDeg % 360)) % 360;
-    const activeSegments = buildWheelSegments(selectedGroup.members, weights);
+    const activeSegments = buildWheelSegments(activeMembers, weights, sliceColors);
     const hit = activeSegments.find((s) => normalized >= s.start && normalized < s.end) || activeSegments[0];
     sendWheelSpinStart({
       groupId: selectedGroup.id,
@@ -713,809 +1156,1295 @@ export default function WheelScreen() {
       winnerName: hit.name,
       extraSpins: extraTurns,
       stopAngleDeg,
+      durationMs: spinDurationMs,
       weights,
     });
-    runWheelAnimation(extraTurns, stopAngleDeg);
+    runWheelAnimation(extraTurns, stopAngleDeg, spinDurationMs);
   };
 
-  const activePercent =
+  const activePercentShort =
     billMode === '100'
       ? '100%'
       : billMode === '50'
-      ? '50%'
-      : billMode === '0'
-      ? 'Miễn phí 0%'
-      : `${customPercent || '0'}%`;
+        ? '50%'
+        : billMode === '0'
+          ? '0%'
+          : `${customPercent || '0'}%`;
 
-  const pegDots = Array.from({ length: 18 }, (_, i) =>
-    polarToCartesian(RADIUS, RADIUS, RADIUS - 8, i * (360 / 18))
-  );
+  const memberDisplayList = useMemo(() => {
+    return selectedGroup.memberDtos && selectedGroup.memberDtos.length > 0
+      ? selectedGroup.memberDtos
+      : selectedGroup.members.map((mName, idx) => ({
+        id: `demo-${idx}`,
+        displayName: mName,
+        role: (idx === 0 ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
+        user: undefined,
+      }));
+  }, [selectedGroup]);
+
+  const liveViewerCount = useMemo(() => {
+    const uniqueNames = new Set(wheelViewers.map((v) => v.name.trim().toLowerCase()));
+    return Math.max(uniqueNames.size, wsConnected ? 1 : 0);
+  }, [wheelViewers, wsConnected]);
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
       <MintVioletBackdrop subtle />
       <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        {/* Gen-Z Header */}
-        <View style={styles.header}>
-          <View style={styles.headerTitleCol}>
-            <View style={styles.kickerRow}>
-              <View style={styles.kickerPill}>
-                <Ionicons name="sparkles" size={12} color={Theme.champagne600} />
-                <Text style={styles.kickerText}>VÒNG QUAY MAY MẮN</Text>
-              </View>
-              {wsConnected ? (
-                <View style={styles.wsLivePill}>
-                  <View style={styles.wsLiveDot} />
-                  <Text style={styles.wsLiveText}>Live</Text>
-                </View>
-              ) : (
-                <View style={styles.wsOfflinePill}>
-                  <View style={styles.wsOfflineDot} />
-                  <Text style={styles.wsOfflineText}>Offline</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.title} numberOfLines={1}>
-              Ai Bao Kèo Này?
-            </Text>
-          </View>
-          <View style={styles.headerActions}>
-            <Pressable
-              sfx="none"
-              style={({ pressed }) => [styles.resetBtn, pressed && styles.pressed]}
-              onPress={toggleSound}
-            >
-              <Ionicons
-                name={soundEnabled ? 'volume-high' : 'volume-mute'}
-                size={16}
-                color={soundEnabled ? Theme.primaryDark : Theme.textMuted}
-              />
-            </Pressable>
-            <Pressable
-              style={({ pressed }) => [styles.resetBtn, pressed && styles.pressed]}
-              onPress={() => !spinning && setWeights({})}
-            >
-              <Ionicons name="refresh" size={15} color={Theme.text} />
-              <Text style={styles.resetText}>1x</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Group Selector Strip */}
-        <Animated.View entering={FadeInDown.duration(260).springify()} style={styles.groupStrip}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
-            {wheelGroups.map((g) => {
-              const active = g.id === selectedGroupId;
-              return (
-                <Pressable
-                  key={g.id}
-                  style={({ pressed }) => [
-                    styles.groupChip,
-                    active && styles.groupChipActive,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => handleSelectGroup(g.id)}
-                >
-                  <Text style={[styles.groupChipText, active && styles.groupChipTextActive]}>
-                    {g.name} ({g.members.length})
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </Animated.View>
-
-        {liveSpinBanner ? (
-          <View style={styles.liveSpinToast}>
-            <Ionicons name="radio" size={15} color={Theme.cardDark} />
-            <Text style={styles.liveSpinText} numberOfLines={2}>
-              {liveSpinBanner}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* Compact Live Lobby Strip */}
-        <View style={styles.lobbyStrip}>
-          <View style={styles.lobbyLeft}>
-            <View style={[styles.lobbyDot, wheelViewers.length > 0 && styles.lobbyDotActive]} />
-            <Text style={styles.lobbyText} numberOfLines={1}>
-              {wheelViewers.length > 0
-                ? `${wheelViewers.length}/${selectedGroup.members.length} đang xem trực tiếp`
-                : `${selectedGroup.members.length} thành viên sẵn sàng`}
-            </Text>
-          </View>
-          <Pressable
-            style={({ pressed }) => [styles.inviteBtn, pressed && styles.pressed]}
-            onPress={handleBroadcastInvite}
-          >
-            <Ionicons name="notifications-outline" size={13} color="#FFFFFF" />
-            <Text style={styles.inviteBtnText}>Mời cả nhóm</Text>
-          </Pressable>
-        </View>
-
-        {/* Bill Stake Card */}
-        <Animated.View entering={FadeInDown.delay(60).duration(280).springify()} style={[styles.card, cardShadow]}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardLabel}>Mức chịu bill người trúng</Text>
-            <View style={styles.stakeBadge}>
-              <Text style={styles.stakeBadgeText}>{activePercent}</Text>
-            </View>
-          </View>
-
-          <View style={styles.segmented}>
-            {(
-              [
-                ['100', '100%'],
-                ['50', '50%'],
-                ['0', '0% Free'],
-                ['CUSTOM', 'Tuỳ chỉnh'],
-              ] as [BillMode, string][]
-            ).map(([k, label]) => (
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Option C Top Bar: [ ● Est (2) ▾ ] + Waist-Up Matey on Left | Theme, Bell, Gear on Right */}
+          <View style={styles.topBar}>
+            <View style={styles.topLeftCluster}>
               <Pressable
-                key={k}
-                sfx="pop"
-                style={[styles.segBtn, billMode === k && styles.segBtnActive]}
-                onPress={() => setBillMode(k)}
-              >
-                <Text style={[styles.segText, billMode === k && styles.segTextActive]}>{label}</Text>
-              </Pressable>
-            ))}
-          </View>
-
-          {billMode === 'CUSTOM' ? (
-            <View style={styles.stepperRow}>
-              <Text style={styles.stepperLabel}>Nhập % bill:</Text>
-              <View style={styles.stepperBox}>
-                <Pressable style={styles.stepBtn} onPress={() => stepCustomPct(-5)}>
-                  <Text style={styles.stepBtnText}>−</Text>
-                </Pressable>
-                <View style={styles.stepInputWrap}>
-                  <TextInput
-                    style={styles.stepInput}
-                    keyboardType="numeric"
-                    maxLength={3}
-                    value={customPercent}
-                    onChangeText={(t) => setCustomPercent(t.replace(/[^0-9]/g, ''))}
-                  />
-                  <Text style={styles.stepPct}>%</Text>
-                </View>
-                <Pressable style={styles.stepBtn} onPress={() => stepCustomPct(5)}>
-                  <Text style={styles.stepBtnText}>+</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
-        </Animated.View>
-
-        {/* Roulette Stage with Cute Orbiting Member Avatars */}
-        <View style={[styles.wheelStage, { width: STAGE_W, height: STAGE_H }]}>
-          {/* Orbiting Cute Member Avatars Around the Wheel */}
-          {(selectedGroup.memberDtos && selectedGroup.memberDtos.length > 0
-            ? selectedGroup.memberDtos
-            : selectedGroup.members.map((mName, idx) => ({
-                id: `demo-${idx}`,
-                displayName: mName,
-                role: (idx === 0 ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
-                user: undefined,
-              }))
-          )
-            .slice(0, 8)
-            .map((member, idx, arr) => {
-              const memberName = member.displayName;
-              const angle = getOrbitAngleDeg(idx, arr.length);
-              const pos = polarToCartesian(STAGE_CX, STAGE_CY, ORBIT_R, angle);
-              const isWatching = wheelViewers.some(
-                (v) =>
-                  (member.user?.id && v.userId === member.user.id) ||
-                  v.name.trim().toLowerCase() === memberName.trim().toLowerCase()
-              );
-              const isMe = Boolean(
-                (user?.id && member.user?.id === user.id) ||
-                  (user?.name && memberName.trim().toLowerCase() === user.name.trim().toLowerCase())
-              );
-              const avatarUri = member.user?.avatarUrl || (isMe ? user?.avatarUrl : undefined);
-              return (
-                <OrbitMemberBubble
-                  key={member.id}
-                  name={memberName}
-                  avatarUrl={avatarUri}
-                  isAdmin={member.role === 'ADMIN'}
-                  isWatching={isWatching}
-                  isWinner={winner === memberName}
-                  isMe={isMe}
-                  weight={weights[memberName] || 1}
-                  accentColor={LUXE_SLICE_COLORS[idx % LUXE_SLICE_COLORS.length]}
-                  left={pos.x - 32}
-                  top={pos.y - 26}
-                  index={idx}
-                  onPress={() => cycleMemberWeight(memberName)}
-                />
-              );
-            })}
-
-          <View style={[styles.wheelCorePos, { left: STAGE_CX - (RADIUS + 8), top: STAGE_CY - (RADIUS + 8) - 18 }]}>
-            {/* Crisp 3D SVG Pointer with physical peg flick */}
-            <Animated.View style={[styles.pointerWrap, pointerAnimStyle]}>
-              <Svg width={38} height={38} viewBox="0 0 42 42">
-                <Defs>
-                  <LinearGradient id="ptrGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0%" stopColor="#FF7A7E" />
-                    <Stop offset="100%" stopColor="#E11D48" />
-                  </LinearGradient>
-                </Defs>
-                <Polygon
-                  points="21,40 5,6 37,6"
-                  fill="url(#ptrGrad)"
-                  stroke="#FFFFFF"
-                  strokeWidth={3.5}
-                />
-                <Circle cx={21} cy={13} r={4} fill="#FFFFFF" />
-              </Svg>
-            </Animated.View>
-
-            <View style={[styles.bezelOuter, cardShadow]}>
-            <Animated.View style={wheelAnimStyle}>
-              <Svg width={SIZE} height={SIZE}>
-                <Defs>
-                  <RadialGradient id="bezelGrad" cx="50%" cy="45%" r="55%">
-                    <Stop offset="78%" stopColor="#7C3AED" />
-                    <Stop offset="100%" stopColor="#4C1D95" />
-                  </RadialGradient>
-                  {segments.map((seg, i) => (
-                    <RadialGradient key={`g-${i}`} id={`sliceGrad-${i}`} cx="50%" cy="50%" r="55%">
-                      <Stop offset="25%" stopColor={seg.color} stopOpacity="0.92" />
-                      <Stop offset="100%" stopColor={seg.color} stopOpacity="1" />
-                    </RadialGradient>
-                  ))}
-                  <RadialGradient id="innerDepth" cx="50%" cy="50%" r="50%">
-                    <Stop offset="82%" stopColor="#000000" stopOpacity="0" />
-                    <Stop offset="100%" stopColor="#1E1B4B" stopOpacity="0.24" />
-                  </RadialGradient>
-                </Defs>
-
-                {/* 3D Pop Violet Outer Ring */}
-                <Circle cx={RADIUS} cy={RADIUS} r={RADIUS - 2} fill="url(#bezelGrad)" />
-                {pegDots.map((dot, idx) => (
-                  <G key={idx}>
-                    <Circle
-                      cx={dot.x}
-                      cy={dot.y}
-                      r={idx % 2 === 0 ? 4.2 : 3}
-                      fill={idx % 2 === 0 ? '#FFB800' : '#FFFFFF'}
-                    />
-                    <Circle
-                      cx={dot.x - 0.8}
-                      cy={dot.y - 0.8}
-                      r={idx % 2 === 0 ? 1.4 : 1}
-                      fill="#FFFBEB"
-                    />
-                  </G>
-                ))}
-
-                {/* Glossy Pop Color Slices */}
-                <G>
-                  {segments.map((seg, i) => {
-                    const labelPos = polarToCartesian(RADIUS, RADIUS, WHEEL_R * 0.68, seg.mid);
-                    const textRot = seg.mid > 180 ? seg.mid + 90 : seg.mid - 90;
-                    const sliceLabel = seg.name.length > 9 ? seg.name.trim().split(/\s+/).slice(-1)[0] : seg.name;
-                    return (
-                      <G key={seg.name}>
-                        {segments.length === 1 ? (
-                          <Circle
-                            cx={RADIUS}
-                            cy={RADIUS}
-                            r={WHEEL_R}
-                            fill={`url(#sliceGrad-${i})`}
-                            stroke="#FFFFFF"
-                            strokeWidth={3}
-                          />
-                        ) : (
-                          <Path
-                            d={slicePath(RADIUS, RADIUS, WHEEL_R, seg.start, seg.end)}
-                            fill={`url(#sliceGrad-${i})`}
-                            stroke="#FFFFFF"
-                            strokeWidth={3}
-                          />
-                        )}
-                        <SvgText
-                          x={labelPos.x}
-                          y={labelPos.y}
-                          fill="#FFFFFF"
-                          fontSize={segments.length > 5 ? 12 : 14}
-                          fontWeight="900"
-                          textAnchor="middle"
-                          alignmentBaseline="middle"
-                          transform={`rotate(${textRot}, ${labelPos.x}, ${labelPos.y})`}
-                        >
-                          {sliceLabel}
-                        </SvgText>
-                      </G>
-                    );
-                  })}
-                </G>
-
-                {/* Subtle 3D Inner Rim Depth */}
-                <Circle cx={RADIUS} cy={RADIUS} r={WHEEL_R} fill="url(#innerDepth)" />
-                <Circle cx={RADIUS} cy={RADIUS} r={WHEEL_R} fill="none" stroke="#FFFFFF" strokeWidth={2.5} />
-              </Svg>
-            </Animated.View>
-
-            {/* Tactile 3D Center Spin Button */}
-            <Animated.View style={[styles.medallionPos, pulseAnimStyle]}>
-              <Pressable style={styles.medallionOuter} onPress={handleSpin} disabled={spinning}>
-                <View style={styles.medallionInner}>
-                  <Text style={styles.medallionText}>{spinning ? '...' : 'QUAY'}</Text>
-                </View>
-              </Pressable>
-            </Animated.View>
-          </View>
-          </View>
-        </View>
-
-        {/* Probability Chips */}
-        <Animated.View layout={LinearTransition.springify()} style={[styles.card, cardShadow]}>
-          <Text style={styles.weightHint}>Chạm vào tên để tăng tỉ lệ trúng (1x → 3x):</Text>
-          <View style={styles.weightWrap}>
-            {segments.map((seg) => (
-              <Pressable
-                key={seg.name}
-                style={({ pressed }) => [styles.weightPill, pressed && styles.pressed]}
-                onPress={() => cycleMemberWeight(seg.name)}
-              >
-                <View style={[styles.dot, { backgroundColor: seg.color }]} />
-                <Text style={styles.weightName}>{seg.name}</Text>
-                <Text style={styles.weightPct}>{seg.percent}%</Text>
-                {seg.weight > 1 ? (
-                  <View style={styles.multBadge}>
-                    <Text style={styles.multBadgeText}>{seg.weight}x</Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            ))}
-          </View>
-        </Animated.View>
-      </ScrollView>
-
-      {/* Winner Celebration Modal with Joke Icon & Roast */}
-      <Modal visible={showWinnerModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <Animated.View entering={ZoomIn.springify()} style={[styles.winnerCard, cardShadow]}>
-            <View style={styles.trophyWrap}>
-              <View style={[styles.stickerHalo, { borderColor: winnerJoke?.color || Theme.warning }]}>
-                <Image
-                  source={winnerJoke?.sticker || STICKERS.shibaCash}
-                  style={styles.stickerImg}
-                  resizeMode="contain"
-                />
-              </View>
-              <View style={[styles.jokeMiniBadge, { backgroundColor: winnerJoke?.color || Theme.warning }]}>
-                <MaterialCommunityIcons
-                  name={winnerJoke?.badgeIcon || 'fire'}
-                  size={15}
-                  color="#FFFFFF"
-                />
-              </View>
-            </View>
-            <View style={styles.winnerBadge}>
-              <Text style={styles.winnerBadgeText}>{winnerJoke?.tag || 'CHỐT ĐƠN THÀNH CÔNG!'}</Text>
-            </View>
-            <Text style={styles.winnerName}>{winner}</Text>
-            <Text style={styles.winnerDesc}>
-              {winnerJoke?.line || `Vũ trụ đã chọn ${winner} cho nhóm ${selectedGroup.name}!`}
-            </Text>
-            <View style={styles.stakePill}>
-              <Text style={styles.stakePillText}>Mức áp dụng: {activePercent}</Text>
-            </View>
-            <View style={styles.modalActions}>
-              <Pressable style={styles.modalBackBtn} onPress={() => setShowWinnerModal(false)}>
-                <Text style={styles.modalBackText}>Quay lại</Text>
-              </Pressable>
-              <Pressable
-                style={styles.modalApplyBtn}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.groupPill,
+                  shadowStyle,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                  pressed && styles.pressed,
+                ]}
                 onPress={() => {
-                  setShowWinnerModal(false);
-                  router.push('/(tabs)/add');
+                  playSfx('pop');
+                  setShowGroupSheet(true);
                 }}
               >
-                <Text style={styles.modalApplyText}>Chia bill ngay</Text>
-                <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+                <Animated.View
+                  style={[
+                    styles.onlineDot,
+                    { backgroundColor: wsConnected ? '#2DD4BF' : '#F59E0B' },
+                    liveDotAnimStyle,
+                  ]}
+                />
+                <Text style={[styles.groupPillText, { color: colors.text }]} numberOfLines={1}>
+                  {selectedGroup.name} ({activeMembers.length}/{selectedGroup.members.length})
+                </Text>
+                <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+              </Pressable>
+
+              <Pressable
+                hitSlop={4}
+                style={styles.topCharmBtn}
+                onPress={() => {
+                  playSfx('pop');
+                  spawnReactionParticles('🍀', 2);
+                  spawnReactionParticles('✨', 1);
+                }}
+              >
+                <LucianFloatingBuddy
+                  source={LUCKY_CHARM_PROP}
+                  size={40}
+                  active={spinning || Boolean(winner)}
+                  tiltDeg={5}
+                />
               </Pressable>
             </View>
+
+            <View style={styles.topRightActions}>
+              <ThemeToggleButton size={36} />
+              <NotificationBellButton size={36} />
+              <Pressable
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.iconCircleBtn,
+                  shadowStyle,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => {
+                  playSfx('pop');
+                  setShowSettingsSheet(true);
+                }}
+              >
+                <Ionicons name="settings-outline" size={17} color={colors.text} />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Option C Centered Title + Excluded Members Quick Restore Pill */}
+          <View style={styles.centerTitleBlock}>
+            <Text style={[styles.pageTitle, { color: colors.text, textAlign: 'center' }]}>
+              Vòng quay may mắn
+            </Text>
+            {excludedMembers.length > 0 ? (
+              <Pressable
+                sfx="pop"
+                style={[
+                  styles.excludedBannerPill,
+                  {
+                    backgroundColor: isDark ? 'rgba(139, 92, 246, 0.16)' : colors.champagne100,
+                    borderColor: isDark ? 'rgba(196, 181, 253, 0.28)' : 'rgba(124, 58, 237, 0.22)',
+                  },
+                ]}
+                onPress={() => {
+                  setExcludedMembers([]);
+                  showQuickToast('Đã đưa toàn bộ thành viên trở lại vòng quay!');
+                }}
+              >
+                <Ionicons name="people-outline" size={13} color={colors.champagne600} />
+                <Text style={[styles.excludedBannerText, { color: colors.champagne600 }]} numberOfLines={1}>
+                  Đã loại {excludedMembers.join(', ')} • Khôi phục đủ nhóm
+                </Text>
+                <Ionicons name="refresh" size={12.5} color={colors.champagne600} />
+              </Pressable>
+            ) : null}
+            {liveToast || spinning ? (
+              <Text style={[styles.pageSub, { color: colors.champagne600, textAlign: 'center' }]} numberOfLines={1}>
+                {liveToast || 'Đang quay trực tiếp...'}
+              </Text>
+            ) : null}
+          </View>
+
+          {/* Option C Frosted Spin Wheel */}
+          <View style={styles.wheelStage}>
+            {isDark ? (
+              <Image
+                source={TWILIGHT_WHEEL_GLOW}
+                pointerEvents="none"
+                style={{ position: 'absolute', width: SIZE + 104, height: SIZE + 104 }}
+                resizeMode="contain"
+              />
+            ) : null}
+
+            <View pointerEvents="none" style={styles.confettiBurstCenter}>
+              {confettiBurst.map((piece) => (
+                <ConfettiBurstPieceView key={piece.id} piece={piece} onDone={removeConfettiPiece} />
+              ))}
+            </View>
+
+            <View pointerEvents="none" style={styles.particleLayer}>
+              {particles.map((pt) => (
+                <FloatingReactionParticle key={pt.id} particle={pt} onDone={removeParticle} />
+              ))}
+            </View>
+
+            <View style={styles.wheelCorePos}>
+              <Animated.View style={[styles.pointerWrap, pointerAnimStyle]}>
+                <Svg width={34} height={34} viewBox="0 0 34 34">
+                  <Defs>
+                    <LinearGradient id="cleanPtrGrad" x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0%" stopColor={isDark ? '#FFFFFF' : '#7C3AED'} />
+                      <Stop offset="100%" stopColor={isDark ? '#CBD5E1' : '#4C1D95'} />
+                    </LinearGradient>
+                  </Defs>
+                  <Polygon
+                    points="17,31 4.5,5 29.5,5"
+                    fill="url(#cleanPtrGrad)"
+                    stroke={isDark ? 'rgba(15, 23, 42, 0.35)' : '#FFFFFF'}
+                    strokeWidth={2}
+                  />
+                </Svg>
+              </Animated.View>
+
+              <View
+                style={[
+                  styles.bezelOuter,
+                  !isDark && shadowStyle,
+                  {
+                    width: SIZE + 16,
+                    height: SIZE + 16,
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.11)' : '#FFFFFF',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(124, 58, 237, 0.08)',
+                  },
+                ]}
+              >
+                <Animated.View style={wheelAnimStyle}>
+                  <Svg width={SIZE} height={SIZE}>
+                    <Defs>
+                      <LinearGradient id="wheelSheen" x1="0" y1="0" x2="0.4" y2="1">
+                        <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.14" />
+                        <Stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.02" />
+                        <Stop offset="100%" stopColor="#000000" stopOpacity="0.08" />
+                      </LinearGradient>
+                    </Defs>
+
+                    <G>
+                      {segments.map((seg) => {
+                        const labelPos = polarToCartesian(RADIUS, RADIUS, WHEEL_R * 0.64, seg.mid);
+                        const textRot = seg.mid > 180 ? seg.mid + 90 : seg.mid - 90;
+                        const sliceLabel =
+                          seg.name.length > 9 ? seg.name.trim().split(/\s+/).slice(-1)[0] : seg.name;
+                        return (
+                          <G key={seg.name}>
+                            {segments.length === 1 ? (
+                              <Circle
+                                cx={RADIUS}
+                                cy={RADIUS}
+                                r={WHEEL_R}
+                                fill={seg.color}
+                                stroke={isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.88)'}
+                                strokeWidth={2}
+                              />
+                            ) : (
+                              <Path
+                                d={slicePath(RADIUS, RADIUS, WHEEL_R, seg.start, seg.end)}
+                                fill={seg.color}
+                                stroke={isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.88)'}
+                                strokeWidth={2}
+                              />
+                            )}
+                            <SvgText
+                              x={labelPos.x}
+                              y={labelPos.y}
+                              fill="#FFFFFF"
+                              fontSize={segments.length > 6 ? 13 : segments.length > 4 ? 15 : 16.5}
+                              fontWeight="800"
+                              textAnchor="middle"
+                              alignmentBaseline="middle"
+                              transform={`rotate(${textRot}, ${labelPos.x}, ${labelPos.y})`}
+                            >
+                              {sliceLabel}
+                            </SvgText>
+                          </G>
+                        );
+                      })}
+                    </G>
+
+                    <Circle cx={RADIUS} cy={RADIUS} r={WHEEL_R} fill="url(#wheelSheen)" />
+                    <Circle
+                      cx={RADIUS}
+                      cy={RADIUS}
+                      r={WHEEL_R}
+                      fill="none"
+                      stroke={isDark ? 'rgba(255,255,255,0.34)' : '#FFFFFF'}
+                      strokeWidth={2}
+                    />
+                  </Svg>
+                </Animated.View>
+
+                <Animated.View style={[styles.medallionPos, pulseAnimStyle]}>
+                  <Pressable
+                    style={[
+                      styles.medallionOuter,
+                      !isDark && shadowStyle,
+                      {
+                        backgroundColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#FFFFFF',
+                        borderColor: isDark ? 'rgba(255, 255, 255, 0.74)' : 'rgba(124, 58, 237, 0.18)',
+                      },
+                    ]}
+                    onPress={handleSpin}
+                    disabled={spinning}
+                  >
+                    <View
+                      style={[
+                        styles.medallionInner,
+                        {
+                          backgroundColor: isDark ? 'rgba(64, 62, 108, 0.88)' : '#7C3AED',
+                          borderWidth: 1,
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.48)' : 'rgba(255, 255, 255, 0.38)',
+                        },
+                      ]}
+                    >
+                      <ShimmerSweep width={68} delayMs={1800} />
+                      <Text style={styles.medallionText}>{spinning ? '...' : 'QUAY'}</Text>
+                    </View>
+                  </Pressable>
+                </Animated.View>
+              </View>
+            </View>
+          </View>
+
+          {/* Option C Single-Row Bottom Control Bar: Lucian Sliding Pill + Shimmer Invite Button */}
+          <Animated.View
+            entering={FadeInDown.duration(220).springify()}
+            layout={LinearTransition.springify()}
+            style={styles.bottomControlsWrap}
+          >
+            <View style={styles.singleBarRow}>
+              <LucianSegmentedControl<BillMode>
+                compact
+                accent="glass"
+                style={{ flex: 1, backgroundColor: colors.card, borderColor: colors.border }}
+                value={billMode}
+                onChange={setBillMode}
+                options={[
+                  { value: '100', label: '100%' },
+                  { value: '50', label: '50%' },
+                  { value: '0', label: '0%' },
+                  { value: 'CUSTOM', label: 'Tuỳ chỉnh' },
+                ]}
+              />
+
+              <LucianButton
+                compact
+                variant="violet"
+                label="Mời live"
+                onPress={handleBroadcastInvite}
+              />
+            </View>
+
+            {billMode === 'CUSTOM' ? (
+              <View style={[styles.stepperRow, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 14, paddingVertical: 8, paddingHorizontal: 12 }]}>
+                <Text style={[styles.stepperLabel, { color: colors.textMuted }]}>Mức chịu bill:</Text>
+                <View style={[styles.stepperBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <Pressable
+                    style={[styles.stepBtn, { backgroundColor: colors.cardSolid }]}
+                    onPress={() => stepCustomPct(-5)}
+                  >
+                    <Text style={[styles.stepBtnText, { color: colors.text }]}>−</Text>
+                  </Pressable>
+                  <View style={styles.stepInputWrap}>
+                    <TextInput
+                      style={[styles.stepInput, { color: colors.champagne600 }]}
+                      keyboardType="numeric"
+                      maxLength={3}
+                      value={customPercent}
+                      onChangeText={(t) => setCustomPercent(t.replace(/[^0-9]/g, ''))}
+                    />
+                    <Text style={[styles.stepPct, { color: colors.textMuted }]}>%</Text>
+                  </View>
+                  <Pressable
+                    style={[styles.stepBtn, { backgroundColor: colors.cardSolid }]}
+                    onPress={() => stepCustomPct(5)}
+                  >
+                    <Text style={[styles.stepBtnText, { color: colors.text }]}>+</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
           </Animated.View>
-        </View>
-      </Modal>
+
+          {/* Frameless Quick Emote Row */}
+          <View style={styles.framelessEmoteRow}>
+            {QUICK_EMOTES.map((emoji) => (
+              <SpringEmoteButton key={emoji} emoji={emoji} onPress={() => handleQuickEmote(emoji)} />
+            ))}
+          </View>
+        </ScrollView>
+
+        {/* Group Picker Modal Sheet */}
+        <Modal visible={showGroupSheet} transparent animationType="fade" onRequestClose={() => setShowGroupSheet(false)}>
+          <Pressable
+            style={[styles.sheetBackdrop, { backgroundColor: colors.backdropScrim }]}
+            onPress={() => setShowGroupSheet(false)}
+          >
+            <Pressable
+              style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+              onPress={() => { }}
+            >
+              <View style={styles.sheetHeader}>
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>Chọn nhóm để quay</Text>
+                <Pressable hitSlop={8} onPress={() => setShowGroupSheet(false)}>
+                  <Ionicons name="close-circle" size={24} color={colors.textLight} />
+                </Pressable>
+              </View>
+
+              <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetList}>
+                {wheelGroups.map((g) => {
+                  const active = g.id === selectedGroupId;
+                  return (
+                    <Pressable
+                      key={g.id}
+                      style={[
+                        styles.groupOptionRow,
+                        {
+                          backgroundColor: active ? colors.champagne100 : colors.surfaceSubtle,
+                          borderColor: active ? colors.cardDark : colors.border,
+                        },
+                      ]}
+                      onPress={() => handleSelectGroup(g.id)}
+                    >
+                      <View style={styles.groupOptionLeft}>
+                        <Ionicons
+                          name={active ? 'radio-button-on' : 'radio-button-off'}
+                          size={18}
+                          color={active ? colors.cardDark : colors.textLight}
+                        />
+                        <Text
+                          style={[
+                            styles.groupOptionName,
+                            { color: active ? colors.champagne600 : colors.text },
+                          ]}
+                        >
+                          {g.name}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.groupMemberCountBadge,
+                          { backgroundColor: colors.cardSolid, borderColor: colors.border },
+                        ]}
+                      >
+                        <Text style={[styles.groupMemberCountText, { color: colors.textMuted }]}>
+                          {g.members.length} người
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <LucianButton
+                variant="violet"
+                icon="add-circle-outline"
+                label="Tạo / Quản lý nhóm"
+                onPress={() => {
+                  setShowGroupSheet(false);
+                  router.push('/(tabs)');
+                }}
+              />
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* Settings & Smooth Odds Modal Sheet (Gear ⚙️) */}
+        <Modal
+          visible={showSettingsSheet}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowSettingsSheet(false)}
+        >
+          <Pressable
+            noScale
+            sfx="none"
+            style={[styles.sheetBackdrop, { backgroundColor: colors.backdropScrim }]}
+            onPress={() => setShowSettingsSheet(false)}
+          >
+            <Pressable
+              noScale
+              sfx="none"
+              style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+              onPress={() => { }}
+            >
+              <View style={styles.sheetDragHandleWrap}>
+                <View
+                  style={[
+                    styles.sheetDragHandle,
+                    { backgroundColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.14)' },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.sheetHeader}>
+                <View>
+                  <Text style={[styles.sheetTitle, { color: colors.text }]}>Tuỳ chỉnh vòng quay</Text>
+                  <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]}>
+                    Giao diện, tốc độ & tỉ lệ trúng từng thành viên
+                  </Text>
+                </View>
+                <Pressable
+                  sfx="pop"
+                  hitSlop={8}
+                  style={[
+                    styles.closeCircleBtn,
+                    { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                  ]}
+                  onPress={() => setShowSettingsSheet(false)}
+                >
+                  <Ionicons name="close" size={18} color={colors.textMuted} />
+                </Pressable>
+              </View>
+
+              <ScrollView
+                style={styles.settingsBodyScroll}
+                contentContainerStyle={styles.settingsBodyContent}
+                showsVerticalScrollIndicator={false}
+              >
+                {/* Theme Mode Sliding Pill */}
+                <View style={[styles.settingBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <Text style={[styles.sheetSubLabel, { color: colors.textMuted }]}>Giao diện hiển thị</Text>
+                  <LucianSegmentedControl
+                    accent="violet"
+                    value={mode}
+                    onChange={setMode}
+                    options={[
+                      { value: 'light', label: 'Sáng (Mint–Tím)', icon: 'sunny' },
+                      { value: 'dark', label: 'Tối (Twilight)', icon: 'moon' },
+                    ]}
+                  />
+                </View>
+
+                {/* Sound + Spin Speed */}
+                <View style={[styles.settingRowInline, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View
+                      style={[
+                        styles.soundIconBadge,
+                        { backgroundColor: soundEnabled ? colors.primaryLight : 'rgba(148,163,184,0.12)' },
+                      ]}
+                    >
+                      <Ionicons
+                        name={soundEnabled ? 'volume-high' : 'volume-mute'}
+                        size={17}
+                        color={soundEnabled ? colors.primaryDark : colors.textMuted}
+                      />
+                    </View>
+                    <View>
+                      <Text style={[styles.settingRowTitle, { color: colors.text }]}>Âm thanh vòng quay</Text>
+                      <Text style={[styles.settingRowSub, { color: colors.textMuted }]}>
+                        Hiệu ứng cạch kim & pháo hoa
+                      </Text>
+                    </View>
+                  </View>
+                  <LucianToggle value={soundEnabled} onValueChange={toggleSound} />
+                </View>
+
+                <View style={[styles.settingBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <Text style={[styles.sheetSubLabel, { color: colors.textMuted }]}>Tốc độ quay</Text>
+                  <LucianSegmentedControl<SpeedOption>
+                    accent="violet"
+                    value={speedMultiplier}
+                    onChange={setSpeedMultiplier}
+                    options={[
+                      { value: 1, label: '1x Chuẩn' },
+                      { value: 1.5, label: '1.5x Nhanh' },
+                      { value: 2, label: '2x Siêu tốc' },
+                    ]}
+                  />
+                </View>
+
+                {/* Smooth Liquid Member Odds Section */}
+                <View style={styles.oddsHeaderRow}>
+                  <View>
+                    <Text style={[styles.sheetSubLabel, { color: colors.text }]}>
+                      Tỉ lệ trúng & Thành viên ({activeMembers.length}/{selectedGroup.members.length})
+                    </Text>
+                    <Text style={[styles.oddsHelperSub, { color: colors.textMuted }]}>
+                      Chọn hệ số 1x–3x hoặc chạm vào tên để tạm ẩn khỏi vòng quay
+                    </Text>
+                  </View>
+                  {Object.values(weights).some((w) => w > 1) || excludedMembers.length > 0 ? (
+                    <Pressable
+                      sfx="pop"
+                      style={[styles.resetPillBtn, { backgroundColor: colors.champagne100 }]}
+                      onPress={() => {
+                        setWeights({});
+                        setExcludedMembers([]);
+                      }}
+                    >
+                      <Ionicons name="refresh" size={12} color={colors.champagne600} />
+                      <Text style={[styles.resetOddsLink, { color: colors.champagne600 }]}>Đặt lại</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <View style={styles.smoothOddsList}>
+                  {selectedGroup.members.map((memberName, idx) => {
+                    const seg = segments.find((s) => s.name === memberName);
+                    const isExcluded = excludedMembers.includes(memberName);
+                    const memberColor = seg?.color || sliceColors[idx % sliceColors.length];
+                    const memberWeight = weights[memberName] || 1;
+                    const memberPercent = isExcluded ? 0 : seg?.percent || 0;
+                    const memberDto = memberDisplayList.find((m) => m.displayName === memberName);
+                    const isWatching = wheelViewers.some(
+                      (v) =>
+                        (memberDto?.user?.id && v.userId === memberDto.user.id) ||
+                        v.name.trim().toLowerCase() === memberName.trim().toLowerCase()
+                    );
+                    return (
+                      <SmoothMemberOddsRow
+                        key={memberName}
+                        name={memberName}
+                        color={memberColor}
+                        percent={memberPercent}
+                        weight={memberWeight}
+                        isWatching={isWatching}
+                        isExcluded={isExcluded}
+                        canToggleExclude={activeMembers.length > 1}
+                        onSelectWeight={(w) => setMemberWeight(memberName, w)}
+                        onToggleExclude={() => toggleExcludeMember(memberName)}
+                      />
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              <LucianButton
+                variant="primary"
+                label="Hoàn tất tuỳ chỉnh"
+                icon="checkmark-circle-outline"
+                onPress={() => setShowSettingsSheet(false)}
+              />
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* Winner Celebration & Post-Spin Decision Modal */}
+        <Modal visible={showWinnerModal} transparent animationType="fade">
+          <View style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}>
+            <Animated.View
+              entering={ZoomIn.springify()}
+              style={[
+                styles.winnerCard,
+                shadowStyle,
+                { backgroundColor: colors.modalBg, borderColor: colors.border },
+              ]}
+            >
+              <Pressable
+                sfx="pop"
+                hitSlop={8}
+                style={[
+                  styles.winnerCloseTopBtn,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                ]}
+                onPress={() => setShowWinnerModal(false)}
+              >
+                <Ionicons name="close" size={17} color={colors.textMuted} />
+              </Pressable>
+
+              <View style={styles.trophyWrap}>
+                <View
+                  style={[
+                    styles.stickerHalo,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: winnerJoke?.color || colors.cardDark,
+                    },
+                  ]}
+                >
+                  <Image
+                    source={winnerJoke?.sticker || STICKERS.shibaCash}
+                    style={styles.stickerImg}
+                    resizeMode="contain"
+                  />
+                </View>
+                <View style={[styles.jokeMiniBadge, { backgroundColor: winnerJoke?.color || colors.cardDark }]}>
+                  <MaterialCommunityIcons
+                    name={winnerJoke?.badgeIcon || 'fire'}
+                    size={15}
+                    color="#FFFFFF"
+                  />
+                </View>
+              </View>
+              <View style={[styles.winnerBadge, { backgroundColor: colors.champagne100 }]}>
+                <Text style={[styles.winnerBadgeText, { color: colors.champagne600 }]}>
+                  {winnerJoke?.tag || 'CHỐT ĐƠN THÀNH CÔNG'}
+                </Text>
+              </View>
+              <Text style={[styles.winnerName, { color: colors.text }]}>{winner}</Text>
+              <Text style={[styles.winnerDesc, { color: colors.textMuted }]}>
+                {winnerJoke?.line || `Vũ trụ đã chọn ${winner} cho nhóm ${selectedGroup.name}!`}
+              </Text>
+              <View
+                style={[
+                  styles.stakePill,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.stakePillText, { color: colors.text }]}>
+                  Mức chịu bill: {activePercentShort} • Còn {activeMembers.length} người trên vòng
+                </Text>
+              </View>
+
+              {/* Post-Spin Decision Stack: 1. Split Bill Now | 2. Eliminate Winner & Spin Remaining | 3. Keep All & Spin Again */}
+              <View style={styles.winnerDecisionStack}>
+                <LucianButton
+                  variant="primary"
+                  icon="receipt-outline"
+                  iconRight="arrow-forward"
+                  label="Chia bill ngay"
+                  onPress={() => {
+                    const winnerPctNum =
+                      billMode === '100'
+                        ? 100
+                        : billMode === '50'
+                          ? 50
+                          : billMode === '0'
+                            ? 0
+                            : Math.max(0, Math.min(100, parseFloat(customPercent || '0') || 0));
+                    setShowWinnerModal(false);
+                    router.push({
+                      pathname: '/(tabs)/add',
+                      params: {
+                        wheelGroupId: selectedGroup.id,
+                        wheelGroupName: selectedGroup.name,
+                        wheelMembersJson: JSON.stringify(selectedGroup.members),
+                        wheelActiveMembersJson: JSON.stringify(activeMembers),
+                        wheelWinner: winner || '',
+                        wheelWinnerPercent: String(winnerPctNum),
+                        wheelTs: String(Date.now()),
+                      },
+                    });
+                  }}
+                />
+
+                {activeMembers.length > 1 && winner ? (
+                  <LucianButton
+                    variant="violet"
+                    icon="person-remove-outline"
+                    label={`Loại ${winner.trim().split(/\s+/).slice(-1)[0]} & Quay tiếp (${activeMembers.length - 1} người)`}
+                    onPress={handleEliminateAndSpinNext}
+                  />
+                ) : excludedMembers.length > 0 ? (
+                  <LucianButton
+                    variant="violet"
+                    icon="refresh"
+                    label={`Khôi phục đủ ${selectedGroup.members.length} người & Quay mới`}
+                    onPress={() => {
+                      setExcludedMembers([]);
+                      setShowWinnerModal(false);
+                    }}
+                  />
+                ) : null}
+
+                <View style={styles.winnerSecondaryRow}>
+                  <LucianButton
+                    compact
+                    variant="glass"
+                    icon="sync-outline"
+                    label="Giữ nguyên & Quay lại"
+                    style={{ flex: 1 }}
+                    onPress={() => {
+                      setShowWinnerModal(false);
+                      setTimeout(() => handleSpin(), 180);
+                    }}
+                  />
+                  <LucianButton
+                    compact
+                    variant="glass"
+                    label="Đóng"
+                    onPress={() => setShowWinnerModal(false)}
+                  />
+                </View>
+              </View>
+            </Animated.View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1 },
   container: { flex: 1, backgroundColor: 'transparent' },
-  content: { padding: 16, gap: 14, paddingBottom: 108 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  headerTitleCol: { flex: 1, minWidth: 0 },
-  kickerPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    alignSelf: 'flex-start',
-    backgroundColor: Theme.champagne100,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 99,
-  },
-  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  wsLivePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Theme.primaryLight,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 99,
-  },
-  wsLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Theme.primaryDark },
-  wsLiveText: { fontSize: 10, fontWeight: '900', color: Theme.primaryDark },
-  wsOfflinePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 99,
-  },
-  wsOfflineDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#D97706' },
-  wsOfflineText: { fontSize: 10, fontWeight: '900', color: '#B45309' },
-  liveSpinToast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Theme.champagne100,
-    borderWidth: 1.5,
-    borderColor: '#C4B5FD',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  liveSpinText: { flex: 1, fontSize: 12.5, fontWeight: '800', color: Theme.cardDark },
-  lobbyStrip: {
+  content: { padding: 16, paddingTop: 10, gap: 12, paddingBottom: 110 },
+
+  /* Clean 1-Row Top Bar */
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    backgroundColor: Theme.card,
-    borderWidth: 2,
-    borderColor: Theme.border,
-    borderRadius: 99,
-    paddingLeft: 12,
-    paddingRight: 6,
-    paddingVertical: 6,
+    gap: 10,
   },
-  lobbyLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7 },
-  lobbyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#A78BFA' },
-  lobbyDotActive: { backgroundColor: '#10B981' },
-  lobbyText: { flex: 1, fontSize: 12, fontWeight: '800', color: Theme.text },
-  inviteBtn: {
-    flexShrink: 0,
+  groupPill: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#7C3AED',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-    borderBottomWidth: 2,
-    borderBottomColor: '#5B21B6',
-  },
-  inviteBtnText: { fontSize: 11.5, fontWeight: '900', color: '#FFFFFF' },
-  orbitItemPos: {
-    position: 'absolute',
-    width: 64,
-    alignItems: 'center',
-    zIndex: 25,
-  },
-  orbitPress: { alignItems: 'center', gap: 3 },
-  orbitRing: {
-    padding: 2.5,
-    borderRadius: 24,
-    borderWidth: 2.5,
-    backgroundColor: '#FFFFFF',
-    position: 'relative',
-    ...cardShadow,
-  },
-  orbitRingLive: { borderColor: '#10B981' },
-  orbitRingWinner: { borderColor: Theme.warning, borderWidth: 3 },
-  adminCrownBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    width: 17,
-    height: 17,
-    borderRadius: 9,
-    backgroundColor: '#F59E0B',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  watchingDot: {
-    position: 'absolute',
-    bottom: -1,
-    right: -1,
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: '#10B981',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  orbitMultBadge: {
-    position: 'absolute',
-    bottom: -3,
-    left: -5,
-    backgroundColor: Theme.cardDark,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 99,
-  },
-  orbitMultText: { fontSize: 8.5, fontWeight: '900', color: '#FFFFFF' },
-  orbitNamePill: {
-    backgroundColor: 'rgba(255,255,255,0.96)',
-    borderWidth: 1.5,
-    borderColor: Theme.border,
-    borderRadius: 99,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    maxWidth: 66,
-  },
-  orbitNamePillLive: { borderColor: '#6EE7B7', backgroundColor: '#ECFDF5' },
-  orbitNamePillWinner: { borderColor: Theme.warning, backgroundColor: '#FEF3C7' },
-  orbitNameText: { fontSize: 10, fontWeight: '800', color: Theme.text, textAlign: 'center' },
-  kickerText: { fontSize: 10, fontWeight: '900', color: Theme.champagne600, letterSpacing: 0.8 },
-  title: { fontSize: 24, fontWeight: '900', color: Theme.text, marginTop: 4 },
-  headerActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  resetBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Theme.card,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    gap: 7,
+    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 99,
   },
-  resetText: { fontSize: 12, fontWeight: '800', color: Theme.text },
-  groupStrip: { marginHorizontal: -4 },
-  chipScroll: { gap: 8, paddingHorizontal: 4 },
-  groupChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 99,
-    backgroundColor: Theme.card,
-    borderWidth: 2,
-    borderColor: Theme.border,
-  },
-  groupChipActive: { backgroundColor: Theme.cardDark, borderColor: Theme.cardDark },
-  groupChipText: { fontSize: 12, fontWeight: '800', color: Theme.textMuted },
-  groupChipTextActive: { color: '#FFFFFF' },
-  card: {
-    backgroundColor: Theme.card,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: Theme.border,
-    padding: 14,
-    gap: 10,
-  },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  cardLabel: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '800', color: Theme.text },
-  stakeBadge: {
-    flexShrink: 0,
-    backgroundColor: Theme.primaryLight,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 99,
-    borderWidth: 1,
-    borderColor: Theme.primaryBorder,
-  },
-  stakeBadgeText: { fontSize: 12, fontWeight: '900', color: Theme.primaryDark },
-  segmented: {
-    flexDirection: 'row',
-    backgroundColor: Theme.background,
-    borderRadius: 14,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: Theme.border,
-  },
-  segBtn: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
-  segBtnActive: { backgroundColor: Theme.cardDark },
-  segText: { fontSize: 12, fontWeight: '700', color: Theme.textMuted },
-  segTextActive: { color: '#FFFFFF', fontWeight: '800' },
-  stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  stepperLabel: { fontSize: 13, fontWeight: '700', color: Theme.text },
-  stepperBox: {
+  topLeftCluster: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Theme.background,
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: Theme.border,
-    padding: 4,
-    gap: 4,
+    gap: 6,
   },
-  stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
-    backgroundColor: Theme.card,
+  topCharmBtn: {
+    width: 44,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: Theme.border,
   },
-  stepBtnText: { fontSize: 16, fontWeight: '900', color: Theme.text },
-  stepInputWrap: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
-  stepInput: {
+  topCharmImg: {
+    width: 40,
+    height: 40,
+  },
+  centerTitleBlock: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+  excludedBannerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+    maxWidth: '92%',
+  },
+  excludedBannerText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  bottomControlsWrap: {
+    gap: 8,
+    marginTop: 2,
+  },
+  singleBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  segmentedPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 3.5,
+  },
+  onlineDot: { width: 7, height: 7, borderRadius: 3.5 },
+  groupPillText: { fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  topRightActions: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 0 },
+  iconCircleBtn: {
     width: 36,
-    textAlign: 'right',
-    fontSize: 15,
-    fontWeight: '900',
-    color: Theme.cardDark,
-    fontVariant: ['tabular-nums'],
-  },
-  stepPct: { fontSize: 13, fontWeight: '800', color: Theme.textMuted, marginLeft: 2 },
-  wheelStage: {
-    alignSelf: 'center',
-    position: 'relative',
-    marginVertical: 2,
-  },
-  wheelCorePos: {
-    position: 'absolute',
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
   },
-  pointerWrap: { zIndex: 20, marginBottom: -14 },
+
+  /* Matey Title Header */
+  mateyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 2,
+  },
+  mateyHeaderText: { flex: 1, minWidth: 0, gap: 2 },
+  pageTitle: { fontSize: 21, fontWeight: '800', letterSpacing: -0.3 },
+  pageSub: { fontSize: 12, fontWeight: '600' },
+
+  /* Modern Sleek Wheel Stage */
+  wheelStage: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    paddingVertical: 4,
+  },
+  confettiBurstCenter: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 45,
+  },
+  confettiBurstDot: { position: 'absolute', borderRadius: 2 },
+  particleLayer: { position: 'absolute', right: 0, bottom: 8, width: 96, height: 220, zIndex: 40 },
+  floatingParticleWrap: { position: 'absolute', bottom: 0 },
+  floatingParticleEmoji: { fontSize: 22 },
+  wheelCorePos: { alignItems: 'center', justifyContent: 'center', zIndex: 10 },
+  pointerWrap: { zIndex: 25, marginBottom: -14 },
   bezelOuter: {
     borderRadius: 999,
-    padding: 5,
-    backgroundColor: Theme.cardDark,
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
-  medallionPos: { position: 'absolute', zIndex: 15 },
+  medallionPos: { position: 'absolute', zIndex: 20 },
   medallionOuter: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 3,
-    borderColor: Theme.warning,
-    borderBottomWidth: 5,
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   medallionInner: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: Theme.primary,
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  medallionText: { fontSize: 13.5, fontWeight: '800', letterSpacing: 1, color: '#FFFFFF' },
+  shimmerStreak: {
+    position: 'absolute',
+    top: -12,
+    bottom: -12,
+    left: 0,
+    width: 24,
+    backgroundColor: 'rgba(255, 255, 255, 0.30)',
+  },
+
+  /* Compact Control Card */
+  controlCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 10,
+    gap: 10,
+  },
+  segmented: {
+    flexDirection: 'row',
+    borderRadius: 13,
+    padding: 3,
+  },
+  segBtn: { flex: 1, paddingVertical: 7, borderRadius: 10, alignItems: 'center' },
+  segBtnActive: {},
+  segText: { fontSize: 12, fontWeight: '600' },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
+  stepperLabel: { fontSize: 12.5, fontWeight: '600' },
+  stepperBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4,
+  },
+  stepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  medallionText: { fontSize: 13, fontWeight: '900', letterSpacing: 1, color: '#FFFFFF' },
-  weightHint: { fontSize: 12, fontWeight: '700', color: Theme.textMuted, textAlign: 'center' },
-  weightWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
-  weightPill: {
+  stepBtnText: { fontSize: 15, fontWeight: '800' },
+  stepInputWrap: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
+  stepInput: {
+    width: 34,
+    textAlign: 'right',
+    fontSize: 14,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  stepPct: { fontSize: 12.5, fontWeight: '700', marginLeft: 2 },
+  controlFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 2,
+  },
+  viewerStackBtn: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 },
+  avatarStackRow: { flexDirection: 'row', alignItems: 'center' },
+  stackedAvatarWrap: {
+    borderRadius: 14,
+    borderWidth: 1.5,
+    backgroundColor: '#FFFFFF',
+  },
+  stackedMoreCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stackedMoreText: { fontSize: 9.5, fontWeight: '800' },
+  viewerHintText: { fontSize: 12, fontWeight: '600' },
+  inviteBtn: {
+    flexShrink: 0,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  inviteBtnText: { fontSize: 12.5, fontWeight: '800', color: '#FFFFFF' },
+
+  /* Frameless Emotes */
+  framelessEmoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 20,
+    paddingVertical: 4,
+  },
+  emoteBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emoteEmoji: { fontSize: 24 },
+
+  /* Sheets */
+  sheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: 14,
+  },
+  sheetCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 18,
+    gap: 12,
+    maxHeight: '82%',
+  },
+  sheetDragHandleWrap: {
+    alignItems: 'center',
+    marginTop: -6,
+    marginBottom: 2,
+  },
+  sheetDragHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+  },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  sheetTitle: { fontSize: 17, fontWeight: '800' },
+  sheetSubtitle: { fontSize: 12, fontWeight: '500', marginTop: 2 },
+  closeCircleBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsBodyScroll: { maxHeight: 430 },
+  settingsBodyContent: { gap: 10, paddingBottom: 4 },
+  sheetSubLabel: { fontSize: 12, fontWeight: '700' },
+  sheetScroll: { maxHeight: 240 },
+  sheetList: { gap: 8 },
+  groupOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  groupOptionLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  groupOptionName: { fontSize: 14, fontWeight: '700' },
+  groupMemberCountBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  groupMemberCountText: { fontSize: 11, fontWeight: '700' },
+  sheetPrimaryCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 13,
+    borderRadius: 15,
+  },
+  sheetPrimaryCtaText: { fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' },
+  settingBox: {
+    borderRadius: 15,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  settingRowInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 15,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  soundIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingRowTitle: { fontSize: 13.5, fontWeight: '700' },
+  settingRowSub: { fontSize: 11, fontWeight: '500', marginTop: 1 },
+  oddsHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 },
+  oddsHelperSub: { fontSize: 11, fontWeight: '500', marginTop: 1 },
+  resetPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+  },
+  resetOddsLink: { fontSize: 11.5, fontWeight: '700' },
+  smoothOddsList: { gap: 8 },
+  smoothOddsCard: {
+    borderRadius: 15,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  smoothOddsTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  smoothOddsIdentity: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  smoothColorAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  smoothColorInitial: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  watchingPip: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#10B981',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  smoothMemberName: { fontSize: 13.5, fontWeight: '700' },
+  smoothPctMeta: { fontSize: 11, fontWeight: '600', marginTop: 1 },
+  restoreMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  restoreMiniText: { fontSize: 11.5, fontWeight: '700' },
+  weightPillGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 11,
+    padding: 3,
+    gap: 2,
+  },
+  weightStepPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    minWidth: 32,
+    alignItems: 'center',
+  },
+  weightStepText: { fontSize: 11.5, fontWeight: '700' },
+  probTrack: {
+    height: 5,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  probFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  oddsChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  oddsChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: Theme.background,
-    borderWidth: 2,
-    borderColor: Theme.border,
-    paddingHorizontal: 12,
+    borderWidth: 1,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 99,
   },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  weightName: { fontSize: 12, fontWeight: '800', color: Theme.text },
-  weightPct: { fontSize: 12, fontWeight: '800', color: Theme.textMuted, fontVariant: ['tabular-nums'] },
-  multBadge: { backgroundColor: Theme.champagne100, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 99 },
-  multBadgeText: { fontSize: 10, fontWeight: '900', color: Theme.champagne600 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  oddsName: { fontSize: 12, fontWeight: '700' },
+  oddsPct: { fontSize: 11.5, fontWeight: '600' },
+  multBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 99 },
+  multBadgeText: { fontSize: 10, fontWeight: '800' },
+  miniGreenDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#10B981' },
+
+  /* Winner Modal */
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(30, 27, 75, 0.6)',
     justifyContent: 'center',
     padding: 20,
   },
   winnerCard: {
-    backgroundColor: Theme.card,
-    borderRadius: 30,
-    padding: 24,
+    borderRadius: 28,
+    borderWidth: 1,
+    padding: 22,
     alignItems: 'center',
-    gap: 12,
-    borderWidth: 3,
-    borderColor: Theme.warning,
-  },
-  trophyWrap: {
+    gap: 11,
     position: 'relative',
+  },
+  winnerCloseTopBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 5,
   },
+  winnerDecisionStack: {
+    width: '100%',
+    gap: 8,
+    marginTop: 4,
+  },
+  winnerSecondaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+    width: '100%',
+  },
+  trophyWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
   stickerHalo: {
-    width: 118,
-    height: 118,
-    borderRadius: 36,
-    backgroundColor: Theme.background,
-    borderWidth: 3,
+    width: 112,
+    height: 112,
+    borderRadius: 32,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 6,
   },
-  stickerImg: {
-    width: 102,
-    height: 102,
-  },
+  stickerImg: { width: 96, height: 96 },
   jokeMiniBadge: {
     position: 'absolute',
     right: -6,
     bottom: -4,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 2.5,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
     borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   winnerBadge: {
-    backgroundColor: Theme.champagne100,
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 99,
   },
-  winnerBadgeText: { fontSize: 11, fontWeight: '900', color: Theme.champagne600, letterSpacing: 1 },
-  winnerName: { fontSize: 30, fontWeight: '900', color: Theme.text },
-  winnerDesc: { fontSize: 14, fontWeight: '600', color: Theme.textMuted, textAlign: 'center', lineHeight: 20 },
+  winnerBadgeText: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 },
+  winnerName: { fontSize: 28, fontWeight: '800' },
+  winnerDesc: { fontSize: 13.5, fontWeight: '500', textAlign: 'center', lineHeight: 20 },
   stakePill: {
-    backgroundColor: Theme.background,
     borderWidth: 1,
-    borderColor: Theme.border,
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 99,
   },
-  stakePillText: { fontSize: 12, fontWeight: '800', color: Theme.text },
+  stakePillText: { fontSize: 12, fontWeight: '700' },
   modalActions: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 6 },
   modalBackBtn: {
     flex: 1,
-    paddingVertical: 14,
-    borderRadius: 16,
-    backgroundColor: Theme.background,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    paddingVertical: 13,
+    borderRadius: 14,
+    borderWidth: 1,
     alignItems: 'center',
   },
-  modalBackText: { fontSize: 13, fontWeight: '800', color: Theme.textMuted },
+  modalBackText: { fontSize: 13, fontWeight: '700' },
   modalApplyBtn: {
     flex: 1.5,
     flexDirection: 'row',
     gap: 6,
-    paddingVertical: 14,
-    borderRadius: 16,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 4,
-    borderBottomColor: Theme.primaryDark,
+    paddingVertical: 13,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalApplyText: { fontSize: 13, fontWeight: '900', color: '#FFFFFF' },
-  pressed: { opacity: 0.85 },
+  modalApplyText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  pressed: { opacity: 0.82 },
 });

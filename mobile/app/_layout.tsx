@@ -1,10 +1,14 @@
 import { useFonts } from 'expo-font';
-import { DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { NotificationProvider } from '@/context/NotificationContext';
+import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
+import { AnimatedSplashOverlay } from '@/components/AnimatedSplashOverlay';
 import { GlobalRealtimeOverlay } from '@/components/GlobalRealtimeOverlay';
 import { initSoundEngine } from '@/services/sound';
 
@@ -37,14 +41,19 @@ export default function RootLayout() {
   }
 
   return (
-    <AuthProvider>
-      <RootLayoutNav />
-    </AuthProvider>
+    <AppThemeProvider>
+      <AuthProvider>
+        <NotificationProvider>
+          <RootLayoutNav />
+        </NotificationProvider>
+      </AuthProvider>
+    </AppThemeProvider>
   );
 }
 
 function RootLayoutNav() {
   const { user } = useAuth();
+  const { isDark, colors, splashVisible, dismissSplash } = useAppTheme();
   const segments = useSegments();
   const router = useRouter();
 
@@ -58,8 +67,16 @@ function RootLayoutNav() {
   }, [user, segments]);
 
   return (
-    <ThemeProvider value={DefaultTheme}>
-      <Stack>
+    <ThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: colors.headerBg },
+          headerShadowVisible: false,
+          headerTintColor: colors.text,
+          headerTitleStyle: { fontWeight: '800', fontSize: 18, color: colors.text },
+        }}
+      >
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="group/[id]" options={{ title: 'Chi tiết nhóm', headerBackTitle: 'Nhóm' }} />
@@ -67,6 +84,7 @@ function RootLayoutNav() {
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Thanh toán VietQR' }} />
       </Stack>
       <GlobalRealtimeOverlay />
+      <AnimatedSplashOverlay visible={splashVisible} onDone={dismissSplash} />
     </ThemeProvider>
   );
 }

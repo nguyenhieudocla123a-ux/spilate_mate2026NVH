@@ -8,12 +8,16 @@ import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useAuth } from '@/context/AuthContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { api, GroupMemberDto, SimplifiedDebtDto, UserDto } from '@/services/api';
 import { useGroupRealtime } from '@/services/realtime';
 import { DEMO_GROUP_EVENTS, GroupEventItem, SPLIT_TYPE_LABELS } from '@/constants/DemoEvents';
-import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
+import { formatVnd, Theme, VIETNAM_BANKS } from '@/constants/Theme';
+import { buildVietQrPayload } from '@/utils/vietqr';
 
 const DEMO_DEBTS: SimplifiedDebtDto[] = [
   {
@@ -24,7 +28,13 @@ const DEMO_DEBTS: SimplifiedDebtDto[] = [
     amount: 150000,
     toBankShortName: 'VCB',
     toBankAccountNo: '1012345678',
-    vietQrPayload: '00020101021238540010A00000072701240006970436011010123456780208QRIBFTTA530370454061500005802VN62180814SplitMate DaLat6304ABCD',
+    vietQrPayload:
+      buildVietQrPayload({
+        bankBin: '970436',
+        accountNo: '1012345678',
+        amount: 150000,
+        description: 'SplitMate Da Lat 2026',
+      }) || '',
   },
   {
     fromMemberId: 'm4',
@@ -34,7 +44,13 @@ const DEMO_DEBTS: SimplifiedDebtDto[] = [
     amount: 200000,
     toBankShortName: 'VCB',
     toBankAccountNo: '1012345678',
-    vietQrPayload: '00020101021238540010A00000072701240006970436011010123456780208QRIBFTTA530370454062000005802VN62180814SplitMate DaLat6304EF12',
+    vietQrPayload:
+      buildVietQrPayload({
+        bankBin: '970436',
+        accountNo: '1012345678',
+        amount: 200000,
+        description: 'SplitMate Da Lat 2026',
+      }) || '',
   },
 ];
 
@@ -44,6 +60,7 @@ export default function GroupDetailScreen() {
   const router = useRouter();
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const { token, user } = useAuth();
+  const { colors, shadowStyle, isDark } = useAppTheme();
   const [tab, setTab] = useState<'expenses' | 'debts'>('expenses');
   const [events, setEvents] = useState<GroupEventItem[]>(DEMO_GROUP_EVENTS);
   const [debts, setDebts] = useState<SimplifiedDebtDto[]>(DEMO_DEBTS);
@@ -324,29 +341,63 @@ export default function GroupDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen
-        options={{
-          title: groupTitle,
-          headerStyle: { backgroundColor: Theme.background },
-          headerShadowVisible: false,
-          headerTitleStyle: { fontWeight: '900', color: Theme.text },
-        }}
-      />
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <MintVioletBackdrop subtle />
+      <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
+      <Stack.Screen options={{ headerShown: false }} />
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+            <Pressable
+              onPress={() => router.back()}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name="chevron-back" size={18} color={colors.text} />
+            </Pressable>
+            <Text style={{ fontSize: 20, fontWeight: '900', color: colors.text, flex: 1 }} numberOfLines={1}>
+              {groupTitle}
+            </Text>
+          </View>
+          <ThemeToggleButton size={36} />
+        </View>
+
         {/* Group Summary Hero */}
-        <Animated.View entering={FadeInDown.duration(280).springify()} style={[styles.heroWrap, cardShadow]}>
-          <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
-            <Defs>
-              <LinearGradient id="grpHero" x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0%" stopColor="#7C3AED" />
-                <Stop offset="100%" stopColor="#00A87E" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" rx={24} fill="url(#grpHero)" />
-            <Circle cx="90%" cy="15%" r="54" fill="#FFFFFF" fillOpacity="0.1" />
-          </Svg>
+        <Animated.View
+          entering={FadeInDown.duration(280).springify()}
+          style={[
+            styles.heroWrap,
+            shadowStyle,
+            isDark && { borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+          ]}
+        >
+          {isDark ? (
+            <Image
+              source={require('@/assets/images/twilight-hero-v5.png')}
+              style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
+              resizeMode="cover"
+            />
+          ) : (
+            <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="grpHero" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0%" stopColor="#7C3AED" />
+                  <Stop offset="100%" stopColor="#00A87E" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" rx={24} fill="url(#grpHero)" />
+              <Circle cx="90%" cy="15%" r="54" fill="#FFFFFF" fillOpacity="0.1" />
+            </Svg>
+          )}
 
           <View style={styles.heroInner}>
             <View style={styles.rowBetween}>
@@ -421,11 +472,16 @@ export default function GroupDetailScreen() {
         </Animated.View>
 
         {/* Clean Members Card */}
-        <Animated.View entering={FadeInDown.delay(45).duration(260).springify()} style={[styles.card, cardShadow]}>
+        <Animated.View
+          entering={FadeInDown.delay(45).duration(260).springify()}
+          style={[styles.card, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+        >
           <View style={styles.rowBetween}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.sectionTitle}>Thành viên ({members.length > 0 ? members.length : memberNames.length})</Text>
-              <Text style={styles.sectionSub} numberOfLines={1}>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                Thành viên ({members.length > 0 ? members.length : memberNames.length})
+              </Text>
+              <Text style={[styles.sectionSub, { color: colors.textMuted }]} numberOfLines={1}>
                 {isRealGroup
                   ? isGroupAdmin
                     ? 'Chạm vào thành viên để phân quyền hoặc xoá'
@@ -434,7 +490,10 @@ export default function GroupDetailScreen() {
               </Text>
             </View>
             {isRealGroup && isGroupAdmin ? (
-              <Pressable style={({ pressed }) => [styles.addMemberBtn, pressed && styles.pressed]} onPress={openAddMemberModal}>
+              <Pressable
+                style={({ pressed }) => [styles.addMemberBtn, { backgroundColor: colors.cardDark }, pressed && styles.pressed]}
+                onPress={openAddMemberModal}
+              >
                 <Ionicons name="person-add-outline" size={14} color="#FFFFFF" />
                 <Text style={styles.addMemberBtnText}>Thêm</Text>
               </Pressable>
@@ -461,7 +520,11 @@ export default function GroupDetailScreen() {
                   key={m.id}
                   style={({ pressed }) => [
                     styles.memberCardPill,
-                    m.role === 'ADMIN' && styles.memberCardPillAdmin,
+                    { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                    m.role === 'ADMIN' && {
+                      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.16)' : '#FFFBEB',
+                      borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#FDE68A',
+                    },
                     pressed && isRealGroup && isGroupAdmin && styles.pressed,
                   ]}
                   onPress={() => {
@@ -485,15 +548,20 @@ export default function GroupDetailScreen() {
                     ) : null}
                   </View>
                   <View style={{ minWidth: 0, flexShrink: 1 }}>
-                    <Text style={styles.memberPillName} numberOfLines={1}>
+                    <Text style={[styles.memberPillName, { color: colors.text }]} numberOfLines={1}>
                       {isMe ? `${m.displayName} (Bạn)` : m.displayName}
                     </Text>
-                    <Text style={[styles.memberPillRole, m.role === 'ADMIN' && styles.memberPillRoleAdmin]}>
+                    <Text
+                      style={[
+                        styles.memberPillRole,
+                        { color: m.role === 'ADMIN' ? '#D97706' : colors.textMuted },
+                      ]}
+                    >
                       {m.role === 'ADMIN' ? 'Trưởng nhóm' : 'Thành viên'}
                     </Text>
                   </View>
                   {isRealGroup && isGroupAdmin ? (
-                    <Ionicons name="chevron-forward" size={14} color={Theme.textLight} />
+                    <Ionicons name="chevron-forward" size={14} color={colors.textLight} />
                   ) : null}
                 </Pressable>
               );
@@ -502,29 +570,39 @@ export default function GroupDetailScreen() {
         </Animated.View>
 
         {liveNotice ? (
-          <View style={styles.liveBanner}>
-            <Ionicons name="flash" size={14} color={Theme.primaryDark} />
-            <Text style={styles.liveBannerText} numberOfLines={2}>
+          <View style={[styles.liveBanner, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}>
+            <Ionicons name="flash" size={14} color={colors.primaryDark} />
+            <Text style={[styles.liveBannerText, { color: colors.primaryDark }]} numberOfLines={2}>
               {liveNotice}
             </Text>
           </View>
         ) : null}
 
         {/* Segmented Tabs */}
-        <View style={styles.tabBar}>
+        <View style={[styles.tabBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Pressable
-            style={[styles.tabBtn, tab === 'expenses' && styles.tabBtnActive]}
+            style={[styles.tabBtn, tab === 'expenses' && { backgroundColor: colors.cardDark }]}
             onPress={() => setTab('expenses')}
           >
-            <Text style={[styles.tabText, tab === 'expenses' && styles.tabTextActive]}>
+            <Text
+              style={[
+                styles.tabText,
+                { color: tab === 'expenses' ? '#FFFFFF' : colors.textMuted },
+              ]}
+            >
               Các cuộc vui ({events.length})
             </Text>
           </Pressable>
           <Pressable
-            style={[styles.tabBtn, tab === 'debts' && styles.tabBtnActive]}
+            style={[styles.tabBtn, tab === 'debts' && { backgroundColor: colors.cardDark }]}
             onPress={() => setTab('debts')}
           >
-            <Text style={[styles.tabText, tab === 'debts' && styles.tabTextActive]}>
+            <Text
+              style={[
+                styles.tabText,
+                { color: tab === 'debts' ? '#FFFFFF' : colors.textMuted },
+              ]}
+            >
               Thanh toán ({debts.length})
             </Text>
           </Pressable>
@@ -543,7 +621,12 @@ export default function GroupDetailScreen() {
                   entering={FadeInDown.delay(idx * 60).duration(280).springify()}
                 >
                   <Pressable
-                    style={({ pressed }) => [styles.card, cardShadow, pressed && styles.pressed]}
+                    style={({ pressed }) => [
+                      styles.card,
+                      shadowStyle,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                      pressed && styles.pressed,
+                    ]}
                     onPress={() =>
                       router.push({
                         pathname: '/group/event/[eventId]',
@@ -559,31 +642,37 @@ export default function GroupDetailScreen() {
                             styles.iconBadge,
                             {
                               backgroundColor:
-                                ev.splitType === 'WHEEL' ? '#FEF3C7' : Theme.primaryLight,
+                                ev.splitType === 'WHEEL'
+                                  ? isDark
+                                    ? 'rgba(245, 158, 11, 0.2)'
+                                    : '#FEF3C7'
+                                  : colors.primaryLight,
                             },
                           ]}
                         >
                           <Ionicons
                             name={ev.splitType === 'WHEEL' ? 'aperture' : 'restaurant'}
                             size={19}
-                            color={ev.splitType === 'WHEEL' ? '#D97706' : Theme.primaryDark}
+                            color={ev.splitType === 'WHEEL' ? '#F59E0B' : colors.primaryDark}
                           />
                         </View>
                         <View style={styles.titleWrap}>
-                          <Text style={styles.expTitle} numberOfLines={1}>
+                          <Text style={[styles.expTitle, { color: colors.text }]} numberOfLines={1}>
                             {ev.title}
                           </Text>
-                          <Text style={styles.expMeta} numberOfLines={1}>
+                          <Text style={[styles.expMeta, { color: colors.textMuted }]} numberOfLines={1}>
                             {ev.paidByName} ứng trước • {ev.dateLabel}
                           </Text>
                         </View>
                       </View>
                       <View style={styles.amountCol}>
-                        <Text style={[styles.expAmount, styles.tabular]}>
+                        <Text style={[styles.expAmount, styles.tabular, { color: colors.primaryDark }]}>
                           {formatVnd(ev.totalAmount)}
                         </Text>
-                        <View style={styles.splitTag}>
-                          <Text style={styles.splitTagText}>{SPLIT_TYPE_LABELS[ev.splitType]}</Text>
+                        <View style={[styles.splitTag, { backgroundColor: colors.champagne100 }]}>
+                          <Text style={[styles.splitTagText, { color: colors.champagne600 }]}>
+                            {SPLIT_TYPE_LABELS[ev.splitType]}
+                          </Text>
                         </View>
                       </View>
                     </View>
@@ -591,8 +680,8 @@ export default function GroupDetailScreen() {
                     {/* Location snippet */}
                     {ev.location ? (
                       <View style={styles.locRow}>
-                        <Ionicons name="location-outline" size={13} color={Theme.textMuted} />
-                        <Text style={styles.locText} numberOfLines={1}>
+                        <Ionicons name="location-outline" size={13} color={colors.textMuted} />
+                        <Text style={[styles.locText, { color: colors.textMuted }]} numberOfLines={1}>
                           {ev.location}
                         </Text>
                       </View>
@@ -600,9 +689,15 @@ export default function GroupDetailScreen() {
 
                     {/* Photo Thumbnails Strip */}
                     {allThumbs.length > 0 ? (
-                      <View style={styles.thumbStrip}>
+                      <View style={[styles.thumbStrip, { borderTopColor: colors.border }]}>
                         {allThumbs.slice(0, 3).map((th, tIdx) => (
-                          <View key={tIdx} style={styles.thumbBox}>
+                          <View
+                            key={tIdx}
+                            style={[
+                              styles.thumbBox,
+                              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                            ]}
+                          >
                             <Image source={{ uri: th.uri }} style={styles.thumbImg} />
                             {th.isBill && (
                               <View style={styles.billMiniBadge}>
@@ -612,16 +707,18 @@ export default function GroupDetailScreen() {
                           </View>
                         ))}
                         <View style={styles.detailHintWrap}>
-                          <Text style={styles.detailHintText} numberOfLines={1}>
+                          <Text style={[styles.detailHintText, { color: colors.champagne600 }]} numberOfLines={1}>
                             Chi tiết ({allThumbs.length} ảnh)
                           </Text>
-                          <Ionicons name="chevron-forward" size={14} color={Theme.champagne600} />
+                          <Ionicons name="chevron-forward" size={14} color={colors.champagne600} />
                         </View>
                       </View>
                     ) : (
-                      <View style={styles.footerLinkRow}>
-                        <Text style={styles.detailHintText}>Xem chi tiết chia tiền</Text>
-                        <Ionicons name="chevron-forward" size={14} color={Theme.champagne600} />
+                      <View style={[styles.footerLinkRow, { borderTopColor: colors.border }]}>
+                        <Text style={[styles.detailHintText, { color: colors.champagne600 }]}>
+                          Xem chi tiết chia tiền
+                        </Text>
+                        <Ionicons name="chevron-forward" size={14} color={colors.champagne600} />
                       </View>
                     )}
                   </Pressable>
@@ -632,9 +729,18 @@ export default function GroupDetailScreen() {
         ) : (
           <View style={styles.debtList}>
             {debts.length === 0 ? (
-              <View style={[styles.card, cardShadow, styles.emptyBox]}>
-                <Ionicons name="checkmark-done-circle" size={40} color={Theme.success} />
-                <Text style={styles.emptyText}>Cả nhóm đã thanh toán xong hết!</Text>
+              <View
+                style={[
+                  styles.card,
+                  shadowStyle,
+                  styles.emptyBox,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="checkmark-done-circle" size={40} color={colors.success} />
+                <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                  Cả nhóm đã thanh toán xong hết!
+                </Text>
               </View>
             ) : (
               debts.map((d, idx) => {
@@ -645,18 +751,26 @@ export default function GroupDetailScreen() {
                     entering={FadeInDown.delay(idx * 60).duration(260).springify()}
                     style={[
                       styles.card,
-                      cardShadow,
-                      role === 'RECEIVE' && styles.cardReceive,
-                      role === 'PAY' && styles.cardPay,
+                      shadowStyle,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                      role === 'RECEIVE' && {
+                        borderColor: colors.primaryBorder,
+                        backgroundColor: isDark ? 'rgba(45, 212, 191, 0.1)' : '#F0FDF8',
+                      },
+                      role === 'PAY' && {
+                        borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#FDE68A',
+                      },
                     ]}
                   >
                     <View style={styles.roleRow}>
                       <View
                         style={[
                           styles.roleBadge,
-                          role === 'PAY' && styles.roleBadgePay,
-                          role === 'RECEIVE' && styles.roleBadgeReceive,
-                          role === 'OTHER' && styles.roleBadgeOther,
+                          role === 'PAY' && {
+                            backgroundColor: isDark ? 'rgba(245, 158, 11, 0.2)' : '#FEF3C7',
+                          },
+                          role === 'RECEIVE' && { backgroundColor: colors.primaryLight },
+                          role === 'OTHER' && { backgroundColor: colors.surfaceSubtle },
                         ]}
                       >
                         <Ionicons
@@ -670,18 +784,18 @@ export default function GroupDetailScreen() {
                           size={13}
                           color={
                             role === 'PAY'
-                              ? '#B45309'
+                              ? '#F59E0B'
                               : role === 'RECEIVE'
-                              ? Theme.primaryDark
-                              : Theme.textMuted
+                              ? colors.primaryDark
+                              : colors.textMuted
                           }
                         />
                         <Text
                           style={[
                             styles.roleBadgeText,
-                            role === 'PAY' && { color: '#B45309' },
-                            role === 'RECEIVE' && { color: Theme.primaryDark },
-                            role === 'OTHER' && { color: Theme.textMuted },
+                            role === 'PAY' && { color: isDark ? '#FBBF24' : '#B45309' },
+                            role === 'RECEIVE' && { color: colors.primaryDark },
+                            role === 'OTHER' && { color: colors.textMuted },
                           ]}
                         >
                           {role === 'PAY'
@@ -695,8 +809,14 @@ export default function GroupDetailScreen() {
                         style={[
                           styles.debtAmount,
                           styles.tabular,
-                          role === 'PAY' && { color: '#D97706' },
-                          role === 'OTHER' && { color: Theme.text },
+                          {
+                            color:
+                              role === 'PAY'
+                                ? '#F59E0B'
+                                : role === 'RECEIVE'
+                                ? colors.primaryDark
+                                : colors.text,
+                          },
                         ]}
                       >
                         {role === 'RECEIVE' ? '+' : role === 'PAY' ? '-' : ''}
@@ -705,11 +825,11 @@ export default function GroupDetailScreen() {
                     </View>
 
                     <View style={styles.routeRow}>
-                      <Text style={styles.debtRoute} numberOfLines={1}>
+                      <Text style={[styles.debtRoute, { color: colors.text }]} numberOfLines={1}>
                         {role === 'PAY' ? 'Bạn' : d.fromName}
                       </Text>
-                      <Ionicons name="arrow-forward" size={16} color={Theme.textMuted} />
-                      <Text style={styles.debtRoute} numberOfLines={1}>
+                      <Ionicons name="arrow-forward" size={16} color={colors.textMuted} />
+                      <Text style={[styles.debtRoute, { color: colors.text }]} numberOfLines={1}>
                         {role === 'RECEIVE' ? 'Bạn' : d.toName}
                       </Text>
                     </View>
@@ -717,35 +837,55 @@ export default function GroupDetailScreen() {
                     {role === 'RECEIVE' ? (
                       <View style={styles.receiveActionRow}>
                         <Pressable
-                          style={({ pressed }) => [styles.qrGhostBtn, pressed && styles.pressed]}
+                          style={({ pressed }) => [
+                            styles.qrGhostBtn,
+                            { backgroundColor: colors.cardSolid, borderColor: colors.primary },
+                            pressed && styles.pressed,
+                          ]}
                           onPress={() => setSelectedDebt(d)}
                         >
-                          <Ionicons name="qr-code-outline" size={16} color={Theme.primaryDark} />
-                          <Text style={styles.qrGhostBtnText}>Hiện QR nhận tiền</Text>
+                          <Ionicons name="qr-code-outline" size={16} color={colors.primaryDark} />
+                          <Text style={[styles.qrGhostBtnText, { color: colors.primaryDark }]}>
+                            Hiện QR nhận tiền
+                          </Text>
                         </Pressable>
                         <Pressable
-                          style={({ pressed }) => [styles.receiveConfirmBtn, pressed && styles.pressed]}
+                          style={({ pressed }) => [
+                            styles.receiveConfirmBtn,
+                            { backgroundColor: colors.primary },
+                            pressed && styles.pressed,
+                          ]}
                           onPress={() => settleDebt(d)}
                         >
-                          <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" />
-                          <Text style={styles.receiveConfirmText}>Đã nhận tiền</Text>
+                          <Ionicons name="checkmark-circle-outline" size={16} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                          <Text style={[styles.receiveConfirmText, isDark && { color: '#0B111E' }]}>
+                            Đã nhận tiền
+                          </Text>
                         </Pressable>
                       </View>
                     ) : role === 'PAY' ? (
                       <Pressable
-                        style={({ pressed }) => [styles.qrBtn, pressed && styles.pressed]}
+                        style={({ pressed }) => [
+                          styles.qrBtn,
+                          { backgroundColor: colors.cardDark },
+                          pressed && styles.pressed,
+                        ]}
                         onPress={() => setSelectedDebt(d)}
                       >
-                        <Ionicons name="qr-code-outline" size={16} color={Theme.champagne300} />
+                        <Ionicons name="qr-code-outline" size={16} color="#FDE68A" />
                         <Text style={styles.qrBtnText}>Quét VietQR trả ngay</Text>
                       </Pressable>
                     ) : (
                       <Pressable
-                        style={({ pressed }) => [styles.qrOtherBtn, pressed && styles.pressed]}
+                        style={({ pressed }) => [
+                          styles.qrOtherBtn,
+                          { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                          pressed && styles.pressed,
+                        ]}
                         onPress={() => setSelectedDebt(d)}
                       >
-                        <Ionicons name="qr-code-outline" size={15} color={Theme.textMuted} />
-                        <Text style={styles.qrOtherBtnText}>Xem mã VietQR</Text>
+                        <Ionicons name="qr-code-outline" size={15} color={colors.textMuted} />
+                        <Text style={[styles.qrOtherBtnText, { color: colors.textMuted }]}>Xem mã VietQR</Text>
                       </Pressable>
                     )}
                   </Animated.View>
@@ -758,47 +898,87 @@ export default function GroupDetailScreen() {
 
       {/* VietQR Modal */}
       <Modal visible={!!selectedDebt} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}>
+          <Animated.View
+            entering={ZoomIn.springify()}
+            style={[styles.modalCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+          >
             {selectedDebt ? (
               (() => {
                 const modalRole = getDebtRole(selectedDebt);
                 return (
                   <>
-                    <Text style={styles.modalTitle}>
+                    <Text style={[styles.modalTitle, { color: colors.text }]}>
                       {modalRole === 'RECEIVE'
                         ? `Mã VietQR nhận từ ${selectedDebt.fromName}`
                         : modalRole === 'PAY'
                         ? `Chuyển VietQR cho ${selectedDebt.toName}`
                         : `VietQR: ${selectedDebt.fromName} → ${selectedDebt.toName}`}
                     </Text>
-                    <View style={styles.qrWrapper}>
-                      <QRCode
-                        value={
+                    <View style={[styles.qrWrapper, { borderColor: colors.border }]}>
+                      {(() => {
+                        const matchedBank = VIETNAM_BANKS.find(
+                          (b) => b.shortName.toLowerCase() === (selectedDebt.toBankShortName || '').trim().toLowerCase()
+                        );
+                        const resolvedPayload =
                           selectedDebt.vietQrPayload ||
-                          `${selectedDebt.toBankShortName}:${selectedDebt.toBankAccountNo}:${selectedDebt.amount}`
+                          (matchedBank && selectedDebt.toBankAccountNo
+                            ? buildVietQrPayload({
+                                bankBin: matchedBank.bin,
+                                accountNo: selectedDebt.toBankAccountNo,
+                                amount: selectedDebt.amount,
+                                description: `SplitMate ${groupTitle}`,
+                              })
+                            : null);
+                        if (!resolvedPayload) {
+                          return (
+                            <View style={{ width: 196, padding: 14, alignItems: 'center', gap: 8 }}>
+                              <Ionicons name="alert-circle-outline" size={32} color="#F59E0B" />
+                              <Text style={{ color: '#475569', fontSize: 12.5, fontWeight: '700', textAlign: 'center' }}>
+                                {selectedDebt.toName} chưa thiết lập tài khoản ngân hàng ở tab Ngân hàng nên chưa tạo được mã VietQR.
+                              </Text>
+                            </View>
+                          );
                         }
-                        size={190}
-                      />
+                        return (
+                          <QRCode
+                            value={resolvedPayload}
+                            size={196}
+                            backgroundColor="#FFFFFF"
+                            color="#111827"
+                            quietZone={8}
+                            ecl="M"
+                          />
+                        );
+                      })()}
                     </View>
-                    <View style={styles.bankPill}>
-                      <Ionicons name="business-outline" size={14} color={Theme.trustBlue} />
-                      <Text style={styles.qrMeta} numberOfLines={1}>
+                    <View style={[styles.bankPill, { backgroundColor: colors.surfaceSubtle }]}>
+                      <Ionicons name="business-outline" size={14} color={colors.trustBlue} />
+                      <Text style={[styles.qrMeta, { color: colors.text }]} numberOfLines={1}>
                         {selectedDebt.toName} • {selectedDebt.toBankShortName || 'Ngân hàng'} •{' '}
                         {selectedDebt.toBankAccountNo || 'Chưa có STK'}
                       </Text>
                     </View>
-                    <Text style={[styles.qrAmount, styles.tabular]}>{formatVnd(selectedDebt.amount)}</Text>
+                    <Text style={[styles.qrAmount, styles.tabular, { color: colors.primaryDark }]}>
+                      {formatVnd(selectedDebt.amount)}
+                    </Text>
                     <View style={styles.modalActions}>
-                      <Pressable style={styles.cancelBtn} onPress={() => setSelectedDebt(null)}>
-                        <Text style={styles.cancelText}>Đóng</Text>
+                      <Pressable
+                        style={[styles.cancelBtn, { borderColor: colors.border }]}
+                        onPress={() => setSelectedDebt(null)}
+                      >
+                        <Text style={[styles.cancelText, { color: colors.textMuted }]}>Đóng</Text>
                       </Pressable>
                       <Pressable
-                        style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                        style={({ pressed }) => [
+                          styles.paidBtn,
+                          { backgroundColor: colors.primary },
+                          pressed && styles.pressed,
+                        ]}
                         onPress={handleMarkPaid}
                       >
-                        <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />
-                        <Text style={styles.paidText}>
+                        <Ionicons name="checkmark-circle-outline" size={18} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                        <Text style={[styles.paidText, isDark && { color: '#0B111E' }]}>
                           {modalRole === 'RECEIVE' ? 'Đã nhận tiền' : 'Đã chuyển khoản'}
                         </Text>
                       </Pressable>
@@ -812,9 +992,12 @@ export default function GroupDetailScreen() {
       </Modal>
 
       <Modal visible={showAddMember} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
-            <Text style={styles.modalTitle}>Thêm thành viên vào nhóm</Text>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}>
+          <Animated.View
+            entering={ZoomIn.springify()}
+            style={[styles.modalCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Thêm thành viên vào nhóm</Text>
             {(() => {
               const candidateUsers = availableUsers.filter(
                 (u) => !members.some((m) => m.user?.id === u.id)
@@ -822,23 +1005,27 @@ export default function GroupDetailScreen() {
               if (candidateUsers.length === 0) return null;
               return (
                 <View style={styles.pickerSection}>
-                  <Text style={styles.pickerLabel}>Chọn nhanh tài khoản SplitMate:</Text>
+                  <Text style={[styles.pickerLabel, { color: colors.textMuted }]}>Chọn nhanh tài khoản SplitMate:</Text>
                   <ScrollView style={styles.pickerList} nestedScrollEnabled>
                     {candidateUsers.map((u) => (
                       <Pressable
                         key={u.id}
-                        style={({ pressed }) => [styles.userPickRow, pressed && styles.pressed]}
+                        style={({ pressed }) => [
+                          styles.userPickRow,
+                          { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                          pressed && styles.pressed,
+                        ]}
                         onPress={() => handleQuickAddUser(u)}
                         disabled={addingMember}
                       >
                         <UserAvatar name={u.name} avatarUrl={u.avatarUrl} size={36} radius={18} fontSize={14} />
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={styles.userPickName} numberOfLines={1}>{u.name}</Text>
-                          <Text style={styles.userPickEmail} numberOfLines={1}>{u.email}</Text>
+                          <Text style={[styles.userPickName, { color: colors.text }]} numberOfLines={1}>{u.name}</Text>
+                          <Text style={[styles.userPickEmail, { color: colors.textMuted }]} numberOfLines={1}>{u.email}</Text>
                         </View>
-                        <View style={styles.userPickBtn}>
-                          <Ionicons name="add" size={14} color="#FFFFFF" />
-                          <Text style={styles.userPickBtnText}>Thêm</Text>
+                        <View style={[styles.userPickBtn, { backgroundColor: colors.primary }]}>
+                          <Ionicons name="add" size={14} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                          <Text style={[styles.userPickBtnText, isDark && { color: '#0B111E' }]}>Thêm</Text>
                         </View>
                       </Pressable>
                     ))}
@@ -846,33 +1033,41 @@ export default function GroupDetailScreen() {
                 </View>
               );
             })()}
-            <Text style={styles.pickerLabel}>Hoặc thêm thủ công:</Text>
+            <Text style={[styles.pickerLabel, { color: colors.textMuted }]}>Hoặc thêm thủ công:</Text>
             <TextInput
-              style={styles.memberInput}
+              style={[
+                styles.memberInput,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+              ]}
               placeholder="Tên hiển thị (vd. Hiếu, Lan...)"
-              placeholderTextColor={Theme.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={newMemberName}
               onChangeText={setNewMemberName}
             />
             <TextInput
-              style={styles.memberInput}
+              style={[
+                styles.memberInput,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+              ]}
               placeholder="Email tài khoản (tuỳ chọn, để hiện avatar)"
-              placeholderTextColor={Theme.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={newMemberEmail}
               onChangeText={setNewMemberEmail}
               keyboardType="email-address"
               autoCapitalize="none"
             />
             <View style={styles.modalActions}>
-              <Pressable style={styles.cancelBtn} onPress={() => setShowAddMember(false)}>
-                <Text style={styles.cancelText}>Đóng</Text>
+              <Pressable style={[styles.cancelBtn, { borderColor: colors.border }]} onPress={() => setShowAddMember(false)}>
+                <Text style={[styles.cancelText, { color: colors.textMuted }]}>Đóng</Text>
               </Pressable>
               <Pressable
-                style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.paidBtn, { backgroundColor: colors.primary }, pressed && styles.pressed]}
                 onPress={handleAddMemberByName}
               >
-                <Ionicons name="person-add-outline" size={17} color="#FFFFFF" />
-                <Text style={styles.paidText}>{addingMember ? 'Đang thêm...' : 'Thêm tên'}</Text>
+                <Ionicons name="person-add-outline" size={17} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                <Text style={[styles.paidText, isDark && { color: '#0B111E' }]}>
+                  {addingMember ? 'Đang thêm...' : 'Thêm tên'}
+                </Text>
               </Pressable>
             </View>
           </Animated.View>
@@ -880,27 +1075,35 @@ export default function GroupDetailScreen() {
       </Modal>
 
       <Modal visible={showManageGroup} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
-            <Text style={styles.modalTitle}>Quản lý nhóm (Trưởng nhóm)</Text>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}>
+          <Animated.View
+            entering={ZoomIn.springify()}
+            style={[styles.modalCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Quản lý nhóm (Trưởng nhóm)</Text>
             <TextInput
-              style={styles.memberInput}
+              style={[
+                styles.memberInput,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+              ]}
               placeholder="Tên nhóm"
-              placeholderTextColor={Theme.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={editGroupName}
               onChangeText={setEditGroupName}
               autoFocus
             />
             <View style={styles.modalActions}>
-              <Pressable style={styles.cancelBtn} onPress={() => setShowManageGroup(false)}>
-                <Text style={styles.cancelText}>Đóng</Text>
+              <Pressable style={[styles.cancelBtn, { borderColor: colors.border }]} onPress={() => setShowManageGroup(false)}>
+                <Text style={[styles.cancelText, { color: colors.textMuted }]}>Đóng</Text>
               </Pressable>
               <Pressable
-                style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.paidBtn, { backgroundColor: colors.primary }, pressed && styles.pressed]}
                 onPress={handleSaveGroupName}
               >
-                <Ionicons name="checkmark" size={17} color="#FFFFFF" />
-                <Text style={styles.paidText}>{savingGroup ? 'Đang lưu...' : 'Lưu tên'}</Text>
+                <Ionicons name="checkmark" size={17} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                <Text style={[styles.paidText, isDark && { color: '#0B111E' }]}>
+                  {savingGroup ? 'Đang lưu...' : 'Lưu tên'}
+                </Text>
               </Pressable>
             </View>
             <Pressable style={styles.deleteGroupBtn} onPress={handleDeleteGroup}>
@@ -912,8 +1115,11 @@ export default function GroupDetailScreen() {
       </Modal>
 
       <Modal visible={Boolean(selectedMemberAction)} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <Animated.View entering={ZoomIn.springify()} style={[styles.modalCard, cardShadow]}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}>
+          <Animated.View
+            entering={ZoomIn.springify()}
+            style={[styles.modalCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+          >
             {selectedMemberAction ? (
               <>
                 <UserAvatar
@@ -923,23 +1129,23 @@ export default function GroupDetailScreen() {
                   radius={18}
                   fontSize={22}
                 />
-                <Text style={styles.modalTitle}>{selectedMemberAction.displayName}</Text>
-                <Text style={styles.qrMeta}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>{selectedMemberAction.displayName}</Text>
+                <Text style={[styles.qrMeta, { color: colors.textMuted }]}>
                   Vai trò hiện tại: {selectedMemberAction.role === 'ADMIN' ? 'Trưởng nhóm' : 'Thành viên'}
                 </Text>
                 <View style={styles.modalActions}>
                   <Pressable
-                    style={styles.cancelBtn}
+                    style={[styles.cancelBtn, { borderColor: colors.border }]}
                     onPress={() => setSelectedMemberAction(null)}
                   >
-                    <Text style={styles.cancelText}>Đóng</Text>
+                    <Text style={[styles.cancelText, { color: colors.textMuted }]}>Đóng</Text>
                   </Pressable>
                   <Pressable
-                    style={({ pressed }) => [styles.paidBtn, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.paidBtn, { backgroundColor: colors.primary }, pressed && styles.pressed]}
                     onPress={() => handleToggleMemberRole(selectedMemberAction)}
                   >
-                    <MaterialCommunityIcons name="crown-outline" size={17} color="#FFFFFF" />
-                    <Text style={styles.paidText}>
+                    <MaterialCommunityIcons name="crown-outline" size={17} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                    <Text style={[styles.paidText, isDark && { color: '#0B111E' }]}>
                       {selectedMemberAction.role === 'ADMIN' ? 'Hạ thành viên' : 'Phong trưởng nhóm'}
                     </Text>
                   </Pressable>
@@ -957,11 +1163,13 @@ export default function GroupDetailScreen() {
         </View>
       </Modal>
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1 },
+  container: { flex: 1, backgroundColor: 'transparent' },
   content: { padding: 16, gap: 14, paddingBottom: 32 },
   heroWrap: { borderRadius: 24, overflow: 'hidden' },
   heroInner: { padding: 18, gap: 8 },
@@ -1010,12 +1218,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: Theme.cardDark,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 99,
-    borderBottomWidth: 2,
-    borderBottomColor: '#5B21B6',
   },
   addMemberBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   memberGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1023,10 +1228,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
-    borderRadius: 16,
+    borderWidth: 1,
+    borderRadius: 14,
     paddingHorizontal: 10,
     paddingVertical: 8,
     maxWidth: '100%',
@@ -1188,21 +1391,17 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     padding: 4,
-    backgroundColor: Theme.card,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 14,
+    borderWidth: 1,
   },
-  tabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 12 },
+  tabBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 11 },
   tabBtnActive: { backgroundColor: Theme.cardDark },
-  tabText: { fontSize: 13, fontWeight: '800', color: Theme.textMuted },
+  tabText: { fontSize: 13, fontWeight: '700' },
   tabTextActive: { color: '#FFFFFF' },
   eventList: { gap: 12 },
   card: {
-    backgroundColor: Theme.card,
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 20,
+    borderWidth: 1,
     padding: 14,
     gap: 10,
     overflow: 'hidden',
@@ -1332,11 +1531,8 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     gap: 5,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 3,
-    borderBottomColor: Theme.primaryDark,
     paddingVertical: 11,
-    borderRadius: 14,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1344,64 +1540,56 @@ const styles = StyleSheet.create({
   qrBtn: {
     flexDirection: 'row',
     gap: 8,
-    backgroundColor: Theme.cardDark,
-    borderBottomWidth: 3,
-    borderBottomColor: '#5B21B6',
     paddingVertical: 12,
-    borderRadius: 14,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qrBtnText: { color: Theme.champagne300, fontSize: 13, fontWeight: '800' },
+  qrBtnText: { color: '#FDE68A', fontSize: 13, fontWeight: '800' },
   qrOtherBtn: {
     flexDirection: 'row',
     gap: 6,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
     paddingVertical: 10,
-    borderRadius: 14,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qrOtherBtnText: { color: Theme.textMuted, fontSize: 12.5, fontWeight: '700' },
+  qrOtherBtnText: { fontSize: 12.5, fontWeight: '700' },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(30, 27, 75, 0.55)',
     justifyContent: 'center',
     padding: 20,
   },
   modalCard: {
-    backgroundColor: Theme.card,
-    borderRadius: 26,
+    borderRadius: 24,
+    borderWidth: 1,
     padding: 22,
     alignItems: 'center',
     gap: 12,
   },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: Theme.text },
-  qrWrapper: { padding: 14, backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 2, borderColor: Theme.border },
+  modalTitle: { fontSize: 17, fontWeight: '800' },
+  qrWrapper: { padding: 14, backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 1 },
   bankPill: {
     maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: Theme.background,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 99,
   },
-  qrMeta: { flexShrink: 1, fontSize: 12, color: Theme.text, fontWeight: '700' },
-  qrAmount: { fontSize: 22, fontWeight: '900', color: Theme.primaryDark },
+  qrMeta: { flexShrink: 1, fontSize: 12, fontWeight: '700' },
+  qrAmount: { fontSize: 22, fontWeight: '800' },
   modalActions: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 4 },
   cancelBtn: {
     flex: 1,
     paddingVertical: 12,
     alignItems: 'center',
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 13,
+    borderWidth: 1,
   },
-  cancelText: { fontWeight: '700', color: Theme.textMuted },
+  cancelText: { fontWeight: '700' },
   paidBtn: {
     flex: 2,
     flexDirection: 'row',
@@ -1409,10 +1597,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 3,
-    borderBottomColor: Theme.primaryDark,
+    borderRadius: 13,
   },
   paidText: { fontWeight: '800', color: '#FFFFFF' },
   pressed: { opacity: 0.85 },

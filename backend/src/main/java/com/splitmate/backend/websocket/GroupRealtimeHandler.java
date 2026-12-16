@@ -29,6 +29,9 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
     private final Map<String, Set<WebSocketSession>> groupRooms = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> sessionGroups = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Map<String, String>>> wheelViewers = new ConcurrentHashMap<>();
+    private final Map<String, ActiveSpin> activeSpins = new ConcurrentHashMap<>();
+
+    private record ActiveSpin(Map<String, Object> event, long startedAtMs, long durationMs) {}
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
@@ -80,11 +83,14 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
                         event.put("winnerName", root.path("winnerName").asText(""));
                         event.put("extraSpins", root.path("extraSpins").asInt(6));
                         event.put("stopAngleDeg", root.path("stopAngleDeg").asDouble(0));
+                        long durationMs = Math.max(800, Math.min(10000, root.path("durationMs").asLong(3800)));
+                        event.put("durationMs", durationMs);
                         JsonNode weightsNode = root.path("weights");
                         if (weightsNode.isObject()) {
                             event.put("weights", objectMapper.treeToValue(weightsNode, LinkedHashMap.class));
                         }
                         event.put("timestamp", Instant.now().toString());
+                        activeSpins.put(groupId, new ActiveSpin(new LinkedHashMap<>(event), System.currentTimeMillis(), durationMs));
                         broadcastRaw(groupId, event, session.getId());
                     }
                 }
@@ -117,12 +123,41 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
                                 .computeIfAbsent(groupId, k -> new ConcurrentHashMap<>())
                                 .put(session.getId(), viewer);
                         broadcastViewers(groupId);
+
+                        ActiveSpin active = activeSpins.get(groupId);
+                        if (active != null) {
+                            long elapsed = System.currentTimeMillis() - active.startedAtMs();
+                            if (elapsed >= 0 && elapsed < active.durationMs() + 1000) {
+                                Map<String, Object> syncEvent = new LinkedHashMap<>(active.event());
+                                syncEvent.put("elapsedMs", elapsed);
+                                sendJson(session, syncEvent);
+                            } else {
+                                activeSpins.remove(groupId, active);
+                            }
+                        }
                     }
                 }
                 case "WHEEL_LEAVE" -> {
                     String groupId = root.path("groupId").asText("").trim();
                     if (!groupId.isBlank()) {
                         removeViewerFromGroup(groupId, session.getId());
+                    }
+                }
+                case "WHEEL_REACTION" -> {
+                    String groupId = root.path("groupId").asText("").trim();
+                    String emoji = root.path("emoji").asText("").trim();
+                    if (!groupId.isBlank() && !emoji.isBlank()) {
+                        Map<String, Object> event = new LinkedHashMap<>();
+                        event.put("type", "WHEEL_REACTION");
+                        event.put("groupId", groupId);
+                        event.put("actorName", root.path("actorName").asText("Thành viên"));
+                        String hostAvatar = root.path("hostAvatarUrl").asText("");
+                        if (!hostAvatar.isBlank()) event.put("hostAvatarUrl", hostAvatar);
+                        event.put("emoji", emoji);
+                        String msg = root.path("message").asText("");
+                        if (!msg.isBlank()) event.put("message", msg);
+                        event.put("timestamp", Instant.now().toString());
+                        broadcastRaw(groupId, event, session.getId());
                     }
                 }
                 case "PING" -> sendJson(session, Map.of("type", "PONG", "timestamp", Instant.now().toString()));
@@ -147,6 +182,9 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
 
     public void broadcastToGroup(UUID groupId, String type, String actorName, String message, Object payload) {
         if (groupId == null) return;
+        if ("WHEEL_SPIN_RESULT".equals(type)) {
+            activeSpins.remove(groupId.toString());
+        }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", type);
         event.put("groupId", groupId.toString());

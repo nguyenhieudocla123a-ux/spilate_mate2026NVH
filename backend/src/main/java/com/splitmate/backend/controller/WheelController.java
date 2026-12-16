@@ -1,8 +1,10 @@
 package com.splitmate.backend.controller;
 
+import com.splitmate.backend.entity.ActivityLog;
 import com.splitmate.backend.entity.ExpenseGroup;
 import com.splitmate.backend.entity.GroupMember;
 import com.splitmate.backend.entity.WheelSession;
+import com.splitmate.backend.repository.ActivityLogRepository;
 import com.splitmate.backend.repository.ExpenseGroupRepository;
 import com.splitmate.backend.repository.GroupMemberRepository;
 import com.splitmate.backend.repository.WheelSessionRepository;
@@ -27,19 +29,24 @@ public class WheelController {
     private final ExpenseGroupRepository groupRepo;
     private final GroupMemberRepository memberRepo;
     private final WheelSessionRepository wheelRepo;
+    private final ActivityLogRepository activityRepo;
     private final GroupRealtimeHandler realtimeHandler;
 
     public WheelController(
             ExpenseGroupRepository groupRepo,
             GroupMemberRepository memberRepo,
             WheelSessionRepository wheelRepo,
+            ActivityLogRepository activityRepo,
             GroupRealtimeHandler realtimeHandler
     ) {
         this.groupRepo = groupRepo;
         this.memberRepo = memberRepo;
         this.wheelRepo = wheelRepo;
+        this.activityRepo = activityRepo;
         this.realtimeHandler = realtimeHandler;
     }
+
+    public record WheelInviteRequest(String hostName, String hostAvatarUrl) {}
 
     public record SaveWheelRequest(
             @NotNull UUID winnerMemberId,
@@ -88,12 +95,21 @@ public class WheelController {
         session.setMode(req.mode());
         session.setAmount(req.amount());
         WheelSession saved = wheelRepo.save(session);
+
+        String desc = winner.getDisplayName() + " vừa trúng vòng quay ở nhóm " + group.getName() + " (" + req.mode() + ")";
+        ActivityLog log = new ActivityLog();
+        log.setGroup(group);
+        log.setActorName(winner.getDisplayName());
+        log.setAction("WHEEL_SPIN_RESULT");
+        log.setDescription(desc);
+        activityRepo.save(log);
+
         realtimeHandler.broadcastToGroup(
                 groupId,
                 "WHEEL_SPIN_RESULT",
                 winner.getDisplayName(),
-                winner.getDisplayName() + " vừa trúng vòng quay (" + req.mode() + ")",
-                Map.of("sessionId", saved.getId(), "winnerName", winner.getDisplayName(), "mode", req.mode().name())
+                desc,
+                Map.of("sessionId", saved.getId(), "winnerName", winner.getDisplayName(), "mode", req.mode().name(), "groupName", group.getName())
         );
         return new WheelSessionResponse(
                 saved.getId(),
@@ -104,5 +120,37 @@ public class WheelController {
                 saved.getAmount(),
                 saved.getCreatedAt()
         );
+    }
+
+    @PostMapping("/invite")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public Map<String, Object> sendWheelInvite(@PathVariable UUID groupId, @RequestBody(required = false) WheelInviteRequest req) {
+        ExpenseGroup group = groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+        String hostName = (req != null && req.hostName() != null && !req.hostName().isBlank())
+                ? req.hostName().trim()
+                : "Thành viên";
+        String msg = hostName + " đang mời cả nhóm vào xem vòng quay trực tiếp ở " + group.getName() + "!";
+
+        ActivityLog log = new ActivityLog();
+        log.setGroup(group);
+        log.setActorName(hostName);
+        log.setAction("WHEEL_INVITE");
+        log.setDescription(msg);
+        ActivityLog savedLog = activityRepo.save(log);
+
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "WHEEL_INVITE",
+                hostName,
+                msg,
+                Map.of(
+                        "notificationId", savedLog.getId(),
+                        "groupName", group.getName(),
+                        "hostAvatarUrl", req != null && req.hostAvatarUrl() != null ? req.hostAvatarUrl() : ""
+                )
+        );
+        return Map.of("id", savedLog.getId(), "message", msg);
     }
 }

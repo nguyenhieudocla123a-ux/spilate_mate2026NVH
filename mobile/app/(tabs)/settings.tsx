@@ -19,13 +19,18 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { LucianButton, LucianToggle } from '@/components/LucianComponents';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { NotificationBellButton } from '@/components/NotificationBellButton';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { UserAvatar } from '@/components/UserAvatar';
 import { MascotMood } from '@/components/SplitMateMascot';
 import { MascotModal } from '@/components/MascotModal';
 import { playSfx, useSoundEnabled } from '@/services/sound';
 import { useAuth } from '@/context/AuthContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { api } from '@/services/api';
-import { cardShadow, Theme } from '@/constants/Theme';
+import { Theme } from '@/constants/Theme';
 
 const BIO_PRESETS = [
   'Chủ tịch chốt đơn',
@@ -37,6 +42,7 @@ const BIO_PRESETS = [
 export default function SettingsScreen() {
   const router = useRouter();
   const { token, user, setUser, signOut } = useAuth();
+  const { colors, shadowStyle, mode, setMode, isDark, replaySplash } = useAppTheme();
   const [soundEnabled, toggleSound] = useSoundEnabled();
 
   const [showEditProfile, setShowEditProfile] = useState(false);
@@ -172,303 +178,446 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['left', 'right']}>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* ZONE 1: Personal Profile Hero Card */}
-        <Animated.View entering={FadeInDown.duration(260).springify()} style={[styles.profileCard, cardShadow]}>
-          <View style={styles.profileTop}>
-            <Pressable sfx="pop" style={styles.avatarWrap} onPress={openEditProfile}>
-              <UserAvatar
-                name={user?.name || 'Nguyễn Văn An'}
-                avatarUrl={user?.avatarUrl}
-                size={68}
-                radius={22}
-                fontSize={26}
-              />
-              <View style={styles.avatarCameraBadge}>
-                <Ionicons name="camera" size={13} color={Theme.text} />
-              </View>
-            </Pressable>
-
-            <View style={styles.profileInfo}>
-              <Text style={styles.userName} numberOfLines={1} ellipsizeMode="tail">
-                {user?.name || 'Nguyễn Văn An'}
-              </Text>
-              <Text style={styles.userEmail} numberOfLines={1} ellipsizeMode="tail">
-                {user?.email || 'an@splitmate.vn'}
-              </Text>
-              {user?.bio ? (
-                <View style={styles.bioPill}>
-                  <Text style={styles.bioText} numberOfLines={1}>
-                    {user.bio}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
-
-          <View style={styles.metaGrid}>
-            <View style={styles.metaItem}>
-              <Ionicons name="call-outline" size={14} color={Theme.primaryDark} />
-              <Text style={styles.metaText} numberOfLines={1}>
-                {user?.phoneNumber || 'Chưa thêm SĐT / Momo'}
-              </Text>
-            </View>
-          </View>
-
-          <Pressable
-            sfx="pop"
-            style={({ pressed }) => [styles.editMainBtn, pressed && styles.pressed]}
-            onPress={openEditProfile}
-          >
-            <Ionicons name="create-outline" size={17} color="#FFFFFF" />
-            <Text style={styles.editMainBtnText}>Chỉnh sửa thông tin & Ảnh đại diện</Text>
-          </Pressable>
-        </Animated.View>
-
-        {/* ZONE 2: App Preferences & Quick Shortcuts */}
-        <Animated.View entering={FadeInDown.delay(60).duration(280).springify()} style={[styles.sectionCard, cardShadow]}>
-          <Text style={styles.sectionTitle}>Tuỳ chỉnh ứng dụng</Text>
-
-          <View style={styles.settingRow}>
-            <View style={[styles.settingIconBox, { backgroundColor: Theme.champagne100 }]}>
-              <Ionicons
-                name={soundEnabled ? 'volume-high' : 'volume-mute'}
-                size={18}
-                color={Theme.champagne600}
-              />
-            </View>
-            <View style={styles.settingTextCol}>
-              <Text style={styles.settingLabel}>Âm thanh hiệu ứng</Text>
-              <Text style={styles.settingSub}>
-                Tiếng bấm nút & vòng quay may mắn
-              </Text>
-            </View>
-            <Switch
-              value={soundEnabled}
-              onValueChange={toggleSound}
-              trackColor={{ false: Theme.border, true: Theme.primary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-
-          <View style={styles.divider} />
-
-          <Pressable
-            sfx="pop"
-            style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
-            onPress={() => router.push('/(tabs)/bank')}
-          >
-            <View style={[styles.settingIconBox, { backgroundColor: Theme.primaryLight }]}>
-              <Ionicons name="qr-code-outline" size={18} color={Theme.primaryDark} />
-            </View>
-            <View style={styles.settingTextCol}>
-              <Text style={styles.settingLabel}>Ngân hàng & VietQR</Text>
-              <Text style={styles.settingSub} numberOfLines={1}>
-                {user?.bankShortName && user?.bankAccountNo
-                  ? `${user.bankShortName} • ${user.bankAccountNo}`
-                  : 'Thiết lập tài khoản nhận tiền'}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={Theme.textLight} />
-          </Pressable>
-        </Animated.View>
-
-        {/* ZONE 3: Account & Session */}
-        <Animated.View entering={FadeInDown.delay(110).duration(280).springify()} style={[styles.sectionCard, cardShadow]}>
-          <Text style={styles.sectionTitle}>Tài khoản</Text>
-
-          <View style={styles.settingRow}>
-            <View style={[styles.settingIconBox, { backgroundColor: '#E0F2FE' }]}>
-              <Ionicons name="shield-checkmark-outline" size={18} color={Theme.trustBlue} />
-            </View>
-            <View style={styles.settingTextCol}>
-              <Text style={styles.settingLabel}>Chế độ đăng nhập</Text>
-              <Text style={styles.settingSub} numberOfLines={1}>
-                Tài khoản đã xác thực & đồng bộ Server
-              </Text>
-            </View>
-          </View>
-
-          <Pressable
-            style={({ pressed }) => [styles.logoutBtn, pressed && styles.pressed]}
-            onPress={handleConfirmSignOut}
-          >
-            <Ionicons name="log-out-outline" size={18} color={Theme.error} />
-            <Text style={styles.logoutBtnText}>Đăng xuất tài khoản</Text>
-          </Pressable>
-        </Animated.View>
-      </ScrollView>
-
-      {/* Edit Profile Modal */}
-      <Modal visible={showEditProfile} transparent animationType="fade">
-        <KeyboardAvoidingView
-          style={styles.modalBackdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <MintVioletBackdrop subtle />
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
         >
-          <Animated.View entering={ZoomIn.springify()} style={[styles.editModalCard, cardShadow]}>
-            <View style={styles.editModalHeader}>
-              <Text style={styles.editModalTitle}>Chỉnh sửa hồ sơ</Text>
-              <Pressable hitSlop={8} onPress={() => setShowEditProfile(false)} style={styles.modalCloseIconBtn}>
-                <Ionicons name="close" size={18} color={Theme.textMuted} />
-              </Pressable>
+          {/* Seamless Inline Header synced with Screen Backdrop */}
+          <View style={styles.inlineHeaderRow}>
+            <Text style={[styles.inlineHeaderTitle, { color: colors.text }]}>Cài đặt</Text>
+            <View style={styles.inlineHeaderActions}>
+              <ThemeToggleButton size={36} />
+              <NotificationBellButton size={36} />
             </View>
+          </View>
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.editModalBody}
-            >
-              {/* Avatar Picker */}
-              <View style={styles.avatarEditorSection}>
+          {/* ZONE 1: Personal Profile Hero Card */}
+          <Animated.View
+            entering={FadeInDown.duration(260).springify()}
+            style={[styles.profileCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <View style={styles.profileTop}>
+              <Pressable sfx="pop" style={styles.avatarWrap} onPress={openEditProfile}>
                 <UserAvatar
-                  name={editName || 'A'}
-                  avatarUrl={editAvatarUrl}
-                  size={88}
-                  radius={28}
-                  fontSize={34}
+                  name={user?.name || 'Nguyễn Văn An'}
+                  avatarUrl={user?.avatarUrl}
+                  size={68}
+                  radius={22}
+                  fontSize={26}
                 />
-                <View style={styles.avatarActionsRow}>
-                  <Pressable
-                    sfx="pop"
-                    style={({ pressed }) => [styles.avatarActionBtn, pressed && styles.pressed]}
-                    onPress={() => pickAvatar(true)}
-                  >
-                    <Ionicons name="camera-outline" size={15} color={Theme.primaryDark} />
-                    <Text style={styles.avatarActionText}>Chụp ảnh</Text>
-                  </Pressable>
-                  <Pressable
-                    sfx="pop"
-                    style={({ pressed }) => [styles.avatarActionBtn, pressed && styles.pressed]}
-                    onPress={() => pickAvatar(false)}
-                  >
-                    <Ionicons name="images-outline" size={15} color={Theme.champagne600} />
-                    <Text style={[styles.avatarActionText, { color: Theme.champagne600 }]}>Thư viện</Text>
-                  </Pressable>
-                  {editAvatarUrl ? (
-                    <Pressable
-                      sfx="tap"
-                      style={({ pressed }) => [styles.avatarRemoveBtn, pressed && styles.pressed]}
-                      onPress={() => setEditAvatarUrl(undefined)}
-                    >
-                      <Ionicons name="trash-outline" size={15} color={Theme.error} />
-                    </Pressable>
-                  ) : null}
+                <View style={[styles.avatarCameraBadge, { backgroundColor: colors.champagne300 }]}>
+                  <Ionicons name="camera" size={13} color="#191F28" />
                 </View>
-              </View>
+              </Pressable>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Tên hiển thị</Text>
-                <TextInput
-                  style={styles.input}
-                  value={editName}
-                  onChangeText={setEditName}
-                  placeholder="Nhập tên của bạn"
-                  placeholderTextColor={Theme.textLight}
-                />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Số điện thoại / Momo</Text>
-                <TextInput
-                  style={[styles.input, styles.tabular]}
-                  value={editPhone}
-                  onChangeText={setEditPhone}
-                  keyboardType="phone-pad"
-                  placeholder="VD: 0901 234 567"
-                  placeholderTextColor={Theme.textLight}
-                />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Biệt danh / Bio vui</Text>
-                <TextInput
-                  style={styles.input}
-                  value={editBio}
-                  onChangeText={setEditBio}
-                  maxLength={60}
-                  placeholder="VD: Pay trong 3s, Chủ tịch kèo nhậu..."
-                  placeholderTextColor={Theme.textLight}
-                />
-                <View style={styles.presetWrap}>
-                  {BIO_PRESETS.map((preset) => (
-                    <Pressable
-                      key={preset}
-                      sfx="pop"
-                      style={[styles.presetChip, editBio === preset && styles.presetChipActive]}
-                      onPress={() => setEditBio(preset)}
-                    >
-                      <Text
-                        style={[
-                          styles.presetChipText,
-                          editBio === preset && styles.presetChipTextActive,
-                        ]}
-                      >
-                        {preset}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-
-              <View style={styles.readonlyEmailBox}>
-                <Ionicons name="mail-outline" size={15} color={Theme.textMuted} />
-                <Text style={styles.readonlyEmailText} numberOfLines={1}>
+              <View style={styles.profileInfo}>
+                <Text style={[styles.userName, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
+                  {user?.name || 'Nguyễn Văn An'}
+                </Text>
+                <Text style={[styles.userEmail, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail">
                   {user?.email || 'an@splitmate.vn'}
                 </Text>
-                <View style={styles.verifiedTag}>
-                  <Text style={styles.verifiedTagText}>Đã xác thực</Text>
-                </View>
+                {user?.bio ? (
+                  <View style={[styles.bioPill, { backgroundColor: colors.champagne100 }]}>
+                    <Text style={[styles.bioText, { color: colors.champagne600 }]} numberOfLines={1}>
+                      {user.bio}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
-            </ScrollView>
+            </View>
 
-            <View style={styles.editModalActions}>
-              <Pressable style={styles.cancelEditBtn} onPress={() => setShowEditProfile(false)}>
-                <Text style={styles.cancelEditText}>Huỷ</Text>
-              </Pressable>
+            <View style={[styles.metaGrid, { borderTopColor: colors.border }]}>
+              <View style={styles.metaItem}>
+                <Ionicons name="call-outline" size={14} color={colors.primaryDark} />
+                <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
+                  {user?.phoneNumber || 'Chưa thêm SĐT / Momo'}
+                </Text>
+              </View>
+            </View>
+
+            <LucianButton
+              variant="violet"
+              icon="create-outline"
+              label="Chỉnh sửa thông tin"
+              onPress={openEditProfile}
+            />
+          </Animated.View>
+
+          {/* ZONE 2: Appearance Mode Picker (Sáng A vs Tối C) */}
+          <Animated.View
+            entering={FadeInDown.delay(45).duration(260).springify()}
+            style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Chế độ giao diện</Text>
+            <View style={styles.themeGrid}>
               <Pressable
-                sfx="none"
-                style={({ pressed }) => [styles.confirmEditBtn, pressed && styles.pressed]}
-                onPress={handleSaveProfile}
-                disabled={savingProfile}
+                style={[
+                  styles.themeOptionCard,
+                  {
+                    backgroundColor: mode === 'light' ? 'rgba(0, 200, 150, 0.14)' : colors.surfaceSubtle,
+                    borderColor: mode === 'light' ? colors.primary : colors.border,
+                  },
+                ]}
+                onPress={() => setMode('light')}
               >
-                {savingProfile ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons name="checkmark" size={17} color="#FFFFFF" />
-                    <Text style={styles.confirmEditText}>Lưu hồ sơ</Text>
-                  </>
-                )}
+                <View style={styles.themeSwatchLight}>
+                  <View style={[styles.themeSwatchDot, { backgroundColor: '#7C3AED' }]} />
+                  <View style={[styles.themeSwatchDot, { backgroundColor: '#00C896' }]} />
+                </View>
+                <Text style={[styles.themeOptionTitle, { color: colors.text }]}>☀️ Sáng (Mint–Tím)</Text>
+                <Text style={[styles.themeOptionSub, { color: colors.textMuted }]}>Lụa pastel dịu mắt</Text>
+              </Pressable>
+
+              <Pressable
+                style={[
+                  styles.themeOptionCard,
+                  {
+                    backgroundColor: mode === 'dark' ? 'rgba(139, 92, 246, 0.22)' : colors.surfaceSubtle,
+                    borderColor: mode === 'dark' ? colors.cardDark : colors.border,
+                  },
+                ]}
+                onPress={() => setMode('dark')}
+              >
+                <View style={styles.themeSwatchDark}>
+                  <View style={[styles.themeSwatchDot, { backgroundColor: '#8B5CF6' }]} />
+                  <View style={[styles.themeSwatchDot, { backgroundColor: '#2DD4BF' }]} />
+                </View>
+                <Text style={[styles.themeOptionTitle, { color: colors.text }]}>🌙 Tối (Twilight)</Text>
+                <Text style={[styles.themeOptionSub, { color: colors.textMuted }]}>Kính tối nổi bật Matey</Text>
               </Pressable>
             </View>
           </Animated.View>
-        </KeyboardAvoidingView>
-      </Modal>
 
-      <MascotModal
-        visible={profileStatusModal.visible}
-        mood={profileStatusModal.mood}
-        title={profileStatusModal.title}
-        subtitle={profileStatusModal.subtitle}
-        onClose={() => setProfileStatusModal((prev) => ({ ...prev, visible: false }))}
-      />
-    </SafeAreaView>
+          {/* ZONE 3: App Preferences & Quick Shortcuts */}
+          <Animated.View
+            entering={FadeInDown.delay(75).duration(280).springify()}
+            style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Tuỳ chỉnh ứng dụng</Text>
+
+            <View style={styles.settingRow}>
+              <View style={[styles.settingIconBox, { backgroundColor: colors.champagne100 }]}>
+                <Ionicons
+                  name={soundEnabled ? 'volume-high' : 'volume-mute'}
+                  size={18}
+                  color={colors.champagne600}
+                />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Âm thanh hiệu ứng</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]}>
+                  Tiếng bấm nút & vòng quay may mắn
+                </Text>
+              </View>
+              <LucianToggle value={soundEnabled} onValueChange={toggleSound} />
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <Pressable
+              sfx="pop"
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              onPress={() => router.push('/(tabs)/bank')}
+            >
+              <View style={[styles.settingIconBox, { backgroundColor: colors.primaryLight }]}>
+                <Ionicons name="qr-code-outline" size={18} color={colors.primaryDark} />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Ngân hàng & VietQR</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  {user?.bankShortName && user?.bankAccountNo
+                    ? `${user.bankShortName} • ${user.bankAccountNo}`
+                    : 'Thiết lập tài khoản nhận tiền'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+            </Pressable>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <Pressable
+              sfx="pop"
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              onPress={replaySplash}
+            >
+              <View style={[styles.settingIconBox, { backgroundColor: colors.champagne100 }]}>
+                <Ionicons name="sparkles-outline" size={18} color={colors.champagne600} />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Xem hiệu ứng Splash Screen</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  Chạy lại màn hình chào mừng 3D SplitMate
+                </Text>
+              </View>
+              <Ionicons name="play-circle-outline" size={20} color={colors.champagne600} />
+            </Pressable>
+          </Animated.View>
+
+          {/* ZONE 4: Account & Session */}
+          <Animated.View
+            entering={FadeInDown.delay(110).duration(280).springify()}
+            style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Tài khoản</Text>
+
+            <View style={styles.settingRow}>
+              <View
+                style={[
+                  styles.settingIconBox,
+                  { backgroundColor: isDark ? 'rgba(56, 189, 248, 0.16)' : '#E0F2FE' },
+                ]}
+              >
+                <Ionicons name="shield-checkmark-outline" size={18} color={colors.trustBlue} />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Chế độ đăng nhập</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  Tài khoản đã xác thực & đồng bộ Server
+                </Text>
+              </View>
+            </View>
+
+            <LucianButton
+              variant="danger"
+              shimmer={false}
+              icon="log-out-outline"
+              label="Đăng xuất tài khoản"
+              onPress={handleConfirmSignOut}
+            />
+          </Animated.View>
+        </ScrollView>
+
+        {/* Edit Profile Modal */}
+        <Modal visible={showEditProfile} transparent animationType="fade">
+          <KeyboardAvoidingView
+            style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <Animated.View
+              entering={ZoomIn.springify()}
+              style={[styles.editModalCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+            >
+              <View style={styles.editModalHeader}>
+                <Text style={[styles.editModalTitle, { color: colors.text }]}>Chỉnh sửa hồ sơ</Text>
+                <Pressable
+                  hitSlop={8}
+                  onPress={() => setShowEditProfile(false)}
+                  style={[styles.modalCloseIconBtn, { backgroundColor: colors.surfaceSubtle }]}
+                >
+                  <Ionicons name="close" size={18} color={colors.textMuted} />
+                </Pressable>
+              </View>
+
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.editModalBody}
+              >
+                {/* Avatar Picker */}
+                <View style={styles.avatarEditorSection}>
+                  <UserAvatar
+                    name={editName || 'A'}
+                    avatarUrl={editAvatarUrl}
+                    size={88}
+                    radius={28}
+                    fontSize={34}
+                  />
+                  <View style={styles.avatarActionsRow}>
+                    <Pressable
+                      sfx="pop"
+                      style={({ pressed }) => [
+                        styles.avatarActionBtn,
+                        { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                        pressed && styles.pressed,
+                      ]}
+                      onPress={() => pickAvatar(true)}
+                    >
+                      <Ionicons name="camera-outline" size={15} color={colors.primaryDark} />
+                      <Text style={[styles.avatarActionText, { color: colors.primaryDark }]}>Chụp ảnh</Text>
+                    </Pressable>
+                    <Pressable
+                      sfx="pop"
+                      style={({ pressed }) => [
+                        styles.avatarActionBtn,
+                        { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                        pressed && styles.pressed,
+                      ]}
+                      onPress={() => pickAvatar(false)}
+                    >
+                      <Ionicons name="images-outline" size={15} color={colors.champagne600} />
+                      <Text style={[styles.avatarActionText, { color: colors.champagne600 }]}>Thư viện</Text>
+                    </Pressable>
+                    {editAvatarUrl ? (
+                      <Pressable
+                        sfx="tap"
+                        style={({ pressed }) => [styles.avatarRemoveBtn, pressed && styles.pressed]}
+                        onPress={() => setEditAvatarUrl(undefined)}
+                      >
+                        <Ionicons name="trash-outline" size={15} color={colors.error} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={[styles.label, { color: colors.textMuted }]}>Tên hiển thị</Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+                    ]}
+                    value={editName}
+                    onChangeText={setEditName}
+                    placeholder="Nhập tên của bạn"
+                    placeholderTextColor={colors.textLight}
+                  />
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={[styles.label, { color: colors.textMuted }]}>Số điện thoại / Momo</Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      styles.tabular,
+                      { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+                    ]}
+                    value={editPhone}
+                    onChangeText={setEditPhone}
+                    keyboardType="phone-pad"
+                    placeholder="VD: 0901 234 567"
+                    placeholderTextColor={colors.textLight}
+                  />
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={[styles.label, { color: colors.textMuted }]}>Biệt danh / Bio vui</Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+                    ]}
+                    value={editBio}
+                    onChangeText={setEditBio}
+                    maxLength={60}
+                    placeholder="VD: Pay trong 3s, Chủ tịch kèo nhậu..."
+                    placeholderTextColor={colors.textLight}
+                  />
+                  <View style={styles.presetWrap}>
+                    {BIO_PRESETS.map((preset) => (
+                      <Pressable
+                        key={preset}
+                        sfx="pop"
+                        style={[
+                          styles.presetChip,
+                          {
+                            backgroundColor: editBio === preset ? colors.champagne100 : colors.surfaceSubtle,
+                            borderColor: editBio === preset ? colors.champagne600 : colors.border,
+                          },
+                        ]}
+                        onPress={() => setEditBio(preset)}
+                      >
+                        <Text
+                          style={[
+                            styles.presetChipText,
+                            { color: editBio === preset ? colors.champagne600 : colors.textMuted },
+                          ]}
+                        >
+                          {preset}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+
+                <View
+                  style={[
+                    styles.readonlyEmailBox,
+                    { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                  ]}
+                >
+                  <Ionicons name="mail-outline" size={15} color={colors.textMuted} />
+                  <Text style={[styles.readonlyEmailText, { color: colors.textMuted }]} numberOfLines={1}>
+                    {user?.email || 'an@splitmate.vn'}
+                  </Text>
+                  <View style={[styles.verifiedTag, { backgroundColor: colors.primaryLight }]}>
+                    <Text style={[styles.verifiedTagText, { color: colors.primaryDark }]}>Đã xác thực</Text>
+                  </View>
+                </View>
+              </ScrollView>
+
+              <View style={styles.editModalActions}>
+                <Pressable
+                  style={[styles.cancelEditBtn, { backgroundColor: colors.surfaceSubtle }]}
+                  onPress={() => setShowEditProfile(false)}
+                >
+                  <Text style={[styles.cancelEditText, { color: colors.textMuted }]}>Huỷ</Text>
+                </Pressable>
+                <Pressable
+                  sfx="none"
+                  style={({ pressed }) => [
+                    styles.confirmEditBtn,
+                    { backgroundColor: colors.primary },
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={handleSaveProfile}
+                  disabled={savingProfile}
+                >
+                  {savingProfile ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Ionicons name="checkmark" size={17} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                      <Text style={[styles.confirmEditText, isDark && { color: '#0B111E' }]}>
+                        Lưu hồ sơ
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+            </Animated.View>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        <MascotModal
+          visible={profileStatusModal.visible}
+          mood={profileStatusModal.mood}
+          title={profileStatusModal.title}
+          subtitle={profileStatusModal.subtitle}
+          onClose={() => setProfileStatusModal((prev) => ({ ...prev, visible: false }))}
+        />
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.background },
-  content: { padding: 16, gap: 14, paddingBottom: 108 },
+  root: { flex: 1 },
+  container: { flex: 1, backgroundColor: 'transparent' },
+  content: { paddingHorizontal: 16, paddingTop: 6, gap: 14, paddingBottom: 108 },
+  inlineHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  inlineHeaderTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  inlineHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   profileCard: {
-    backgroundColor: Theme.card,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 22,
+    borderWidth: 1,
     padding: 16,
     gap: 12,
   },
@@ -488,7 +637,6 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: Theme.champagne300,
     borderWidth: 2,
     borderColor: '#FFFFFF',
     alignItems: 'center',
@@ -499,23 +647,21 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 3,
   },
-  userName: { fontSize: 18, fontWeight: '900', color: Theme.text },
-  userEmail: { fontSize: 12, fontWeight: '600', color: Theme.textMuted },
+  userName: { fontSize: 18, fontWeight: '800' },
+  userEmail: { fontSize: 12, fontWeight: '600' },
   bioPill: {
     alignSelf: 'flex-start',
     marginTop: 2,
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 99,
-    backgroundColor: Theme.champagne100,
   },
-  bioText: { fontSize: 11, fontWeight: '800', color: Theme.champagne600 },
+  bioText: { fontSize: 11, fontWeight: '700' },
   metaGrid: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingTop: 10,
-    borderTopWidth: 1.5,
-    borderTopColor: Theme.border,
+    borderTopWidth: 1,
   },
   metaItem: {
     flex: 1,
@@ -528,30 +674,58 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     fontSize: 13,
-    fontWeight: '700',
-    color: Theme.textMuted,
+    fontWeight: '600',
   },
   editMainBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: Theme.champagne600,
-    borderBottomWidth: 3,
-    borderBottomColor: '#5B21B6',
     paddingVertical: 12,
-    borderRadius: 16,
+    borderRadius: 14,
   },
-  editMainBtnText: { fontSize: 13, fontWeight: '900', color: '#FFFFFF' },
+  editMainBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
   sectionCard: {
-    backgroundColor: Theme.card,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 22,
+    borderWidth: 1,
     padding: 16,
     gap: 12,
   },
-  sectionTitle: { fontSize: 14, fontWeight: '900', color: Theme.text },
+  sectionTitle: { fontSize: 14, fontWeight: '800' },
+  themeGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  themeOptionCard: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    padding: 12,
+    gap: 6,
+  },
+  themeSwatchLight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    width: 48,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#E3F8F0',
+    paddingHorizontal: 8,
+  },
+  themeSwatchDark: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    width: 48,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#141129',
+    paddingHorizontal: 8,
+  },
+  themeSwatchDot: { width: 10, height: 10, borderRadius: 5 },
+  themeOptionTitle: { fontSize: 13, fontWeight: '800' },
+  themeOptionSub: { fontSize: 11, fontWeight: '600' },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -570,27 +744,24 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 1,
   },
-  settingLabel: { fontSize: 14, fontWeight: '800', color: Theme.text },
-  settingSub: { fontSize: 12, fontWeight: '600', color: Theme.textMuted },
+  settingLabel: { fontSize: 14, fontWeight: '700' },
+  settingSub: { fontSize: 12, fontWeight: '500' },
   divider: {
-    height: 1.5,
-    backgroundColor: Theme.border,
+    height: 1,
   },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: '#FEE2E2',
     paddingVertical: 13,
-    borderRadius: 16,
+    borderRadius: 14,
     marginTop: 2,
   },
-  logoutBtnText: { fontSize: 14, fontWeight: '900', color: Theme.error },
+  logoutBtnText: { fontSize: 14, fontWeight: '800' },
   tabular: { fontVariant: ['tabular-nums'] },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(30, 27, 75, 0.55)',
     justifyContent: 'center',
     padding: 20,
   },
@@ -598,8 +769,8 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 420,
     maxHeight: '86%',
-    backgroundColor: Theme.card,
-    borderRadius: 28,
+    borderRadius: 26,
+    borderWidth: 1,
     padding: 18,
     gap: 12,
   },
@@ -609,12 +780,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  editModalTitle: { fontSize: 18, fontWeight: '900', color: Theme.text },
+  editModalTitle: { fontSize: 18, fontWeight: '800' },
   modalCloseIconBtn: {
     width: 32,
     height: 32,
     borderRadius: 12,
-    backgroundColor: Theme.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -637,11 +807,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 99,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
-    backgroundColor: Theme.background,
+    borderWidth: 1,
   },
-  avatarActionText: { fontSize: 12, fontWeight: '800', color: Theme.primaryDark },
+  avatarActionText: { fontSize: 12, fontWeight: '700' },
   avatarRemoveBtn: {
     width: 34,
     height: 34,
@@ -651,17 +819,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   inputGroup: { gap: 4 },
-  label: { fontSize: 12, fontWeight: '700', color: Theme.textMuted },
+  label: { fontSize: 12, fontWeight: '700' },
   input: {
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    fontWeight: '700',
-    color: Theme.text,
-    backgroundColor: Theme.background,
+    fontWeight: '600',
   },
   presetWrap: {
     flexDirection: 'row',
@@ -673,16 +838,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 99,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
   },
-  presetChipActive: {
-    backgroundColor: Theme.champagne100,
-    borderColor: Theme.champagne600,
-  },
-  presetChipText: { fontSize: 11, fontWeight: '700', color: Theme.textMuted },
-  presetChipTextActive: { color: Theme.champagne600 },
+  presetChipText: { fontSize: 11, fontWeight: '700' },
   readonlyEmailBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -690,40 +848,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
   },
-  readonlyEmailText: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '700', color: Theme.textMuted },
+  readonlyEmailText: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '600' },
   verifiedTag: {
     flexShrink: 0,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 99,
-    backgroundColor: Theme.primaryLight,
   },
-  verifiedTagText: { fontSize: 10, fontWeight: '800', color: Theme.primaryDark },
+  verifiedTagText: { fontSize: 10, fontWeight: '800' },
   editModalActions: { flexDirection: 'row', gap: 10, paddingTop: 4 },
   cancelEditBtn: {
     flex: 1,
     paddingVertical: 13,
-    borderRadius: 16,
-    backgroundColor: Theme.background,
+    borderRadius: 14,
     alignItems: 'center',
   },
-  cancelEditText: { fontSize: 14, fontWeight: '800', color: Theme.textMuted },
+  cancelEditText: { fontSize: 14, fontWeight: '700' },
   confirmEditBtn: {
     flex: 1.4,
     flexDirection: 'row',
     gap: 6,
     paddingVertical: 13,
-    borderRadius: 16,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 3,
-    borderBottomColor: Theme.primaryDark,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  confirmEditText: { fontSize: 14, fontWeight: '900', color: '#FFFFFF' },
-  pressed: { opacity: 0.85 },
+  confirmEditText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  pressed: { opacity: 0.82 },
 });

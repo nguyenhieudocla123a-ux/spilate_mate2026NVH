@@ -13,8 +13,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { SplitMateMascot } from '@/components/SplitMateMascot';
-import { cardShadow, Theme } from '@/constants/Theme';
+import { LucianWalletPal } from '@/components/LucianComponents';
+import { useAppTheme } from '@/context/ThemeContext';
 
 interface FabAction {
   label: string;
@@ -24,11 +24,12 @@ interface FabAction {
 }
 
 export function DraggableFab({ actions }: { actions: FabAction[] }) {
+  const { colors, shadowStyle, isDark } = useAppTheme();
   const { width, height } = Dimensions.get('window');
-  const FAB_SIZE = 64;
+  const FAB_SIZE = 60;
   const MARGIN = 18;
   const initialX = width - FAB_SIZE - MARGIN;
-  const initialY = height - 210;
+  const initialY = height - 208;
 
   const [open, setOpen] = useState(false);
   const [onRightSide, setOnRightSide] = useState(true);
@@ -43,7 +44,7 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
     setOpen((prev) => {
       const target = nextOpen !== undefined ? nextOpen : !prev;
       rotDeg.value = withSpring(target ? 45 : 0, { damping: 12, stiffness: 240 });
-      fabScale.value = withSpring(target ? 1.08 : 1, { damping: 12, stiffness: 260 });
+      fabScale.value = withSpring(target ? 1.07 : 1, { damping: 12, stiffness: 260 });
       return target;
     });
   };
@@ -102,13 +103,13 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
         <Animated.View
           entering={FadeIn.duration(180)}
           exiting={FadeOut.duration(140)}
-          style={styles.backdrop}
+          style={[styles.backdrop, { backgroundColor: colors.backdropScrim }]}
         >
           <Pressable sfx="none" style={StyleSheet.absoluteFill} onPress={() => toggleMenu(false)} />
         </Animated.View>
       ) : null}
 
-      <Animated.View style={[styles.anchor, containerAnimStyle]}>
+      <Animated.View style={[styles.anchor, { width: FAB_SIZE, height: FAB_SIZE }, containerAnimStyle]}>
         {open ? (
           <View
             style={[
@@ -123,7 +124,12 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
                 exiting={FadeOutDown.duration(120)}
               >
                 <Pressable
-                  style={({ pressed }) => [styles.actionRow, cardShadow, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.actionRow,
+                    shadowStyle,
+                    { backgroundColor: colors.modalBg, borderColor: colors.border },
+                    pressed && styles.pressed,
+                  ]}
                   onPress={() => {
                     Haptics.selectionAsync().catch(() => {});
                     toggleMenu(false);
@@ -133,17 +139,42 @@ export function DraggableFab({ actions }: { actions: FabAction[] }) {
                   <View style={[styles.actionDot, { backgroundColor: act.color }]}>
                     <Ionicons name={act.icon} size={16} color="#FFFFFF" />
                   </View>
-                  <Text style={styles.actionLabel}>{act.label}</Text>
+                  <Text style={[styles.actionLabel, { color: colors.text }]}>{act.label}</Text>
                 </Pressable>
               </Animated.View>
             ))}
           </View>
         ) : null}
 
-        <Animated.View style={[styles.fab, cardShadow, fabAnimStyle]} {...panResponder.panHandlers}>
-          <SplitMateMascot mood={open ? 'success' : 'idle'} size={52} />
-          <Animated.View style={[styles.cornerBadge, open && styles.cornerBadgeOpen, iconRotStyle]}>
-            <Ionicons name="add" size={14} color="#FFFFFF" />
+        <Animated.View
+          style={[
+            styles.fab,
+            shadowStyle,
+            {
+              width: FAB_SIZE,
+              height: FAB_SIZE,
+              borderRadius: FAB_SIZE / 2,
+              backgroundColor: isDark ? '#18172E' : '#FFFFFF',
+              borderColor: isDark ? 'rgba(45, 212, 191, 0.35)' : 'rgba(124, 58, 237, 0.16)',
+            },
+            fabAnimStyle,
+          ]}
+          {...panResponder.panHandlers}
+        >
+          <View style={styles.fabWalletWrap}>
+            <LucianWalletPal mood={open ? 'success' : 'idle'} size={50} />
+          </View>
+          <Animated.View
+            style={[
+              styles.cornerBadge,
+              {
+                backgroundColor: open ? colors.cardDark : colors.primary,
+                borderColor: isDark ? '#18172E' : '#FFFFFF',
+              },
+              iconRotStyle,
+            ]}
+          >
+            <Ionicons name="add" size={13} color={isDark && !open ? '#0B111E' : '#FFFFFF'} />
           </Animated.View>
         </Animated.View>
       </Animated.View>
@@ -158,58 +189,52 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(30, 27, 75, 0.25)',
     zIndex: 45,
   },
   anchor: {
     position: 'absolute',
     top: 0,
     left: 0,
-    width: 64,
-    height: 64,
     zIndex: 50,
   },
   fab: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: Theme.card,
-    borderWidth: 2.5,
-    borderColor: Theme.primary,
-    borderBottomWidth: 4,
-    borderBottomColor: Theme.primaryDark,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  fabWalletWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fabWalletImg: {
+    width: 46,
+    height: 46,
   },
   cornerBadge: {
     position: 'absolute',
     right: -2,
     bottom: -2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: Theme.primary,
+    width: 21,
+    height: 21,
+    borderRadius: 10.5,
     borderWidth: 2,
-    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cornerBadgeOpen: {
-    backgroundColor: Theme.champagne600,
-  },
   menuWrap: {
     position: 'absolute',
-    bottom: 74,
-    gap: 10,
-    minWidth: 170,
+    bottom: 70,
+    gap: 9,
+    minWidth: 175,
   },
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: Theme.card,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 99,
@@ -223,8 +248,7 @@ const styles = StyleSheet.create({
   },
   actionLabel: {
     fontSize: 13,
-    fontWeight: '800',
-    color: Theme.text,
+    fontWeight: '700',
   },
-  pressed: { opacity: 0.85 },
+  pressed: { opacity: 0.82 },
 });

@@ -64,6 +64,20 @@ public class ExpenseController {
             List<ExpenseCalculationService.ItemInput> items
     ) {}
 
+    public record PayerSummaryDto(UUID id, String displayName, GroupMember.Role role) {}
+
+    public record ExpenseSummaryResponse(
+            UUID id,
+            String title,
+            BigDecimal totalAmount,
+            Expense.SplitType splitType,
+            String receiptUrl,
+            String location,
+            String note,
+            Instant createdAt,
+            PayerSummaryDto paidByMember
+    ) {}
+
     public record MemberSplitDto(UUID memberId, String memberName, BigDecimal amount) {}
 
     public record ExpenseDetailResponse(
@@ -84,8 +98,11 @@ public class ExpenseController {
     public record AddPhotosRequest(String receiptUrl, List<String> photoUrls) {}
 
     @GetMapping
-    public List<Expense> listExpenses(@PathVariable UUID groupId) {
-        return expenseRepo.findByGroupIdOrderByCreatedAtDesc(groupId);
+    @Transactional(readOnly = true)
+    public List<ExpenseSummaryResponse> listExpenses(@PathVariable UUID groupId) {
+        return expenseRepo.findByGroupIdOrderByCreatedAtDesc(groupId).stream()
+                .map(this::toSummaryResponse)
+                .toList();
     }
 
     @GetMapping("/{expenseId}")
@@ -131,7 +148,7 @@ public class ExpenseController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
-    public Expense createExpense(@PathVariable UUID groupId, @Valid @RequestBody CreateExpenseRequest req) {
+    public ExpenseSummaryResponse createExpense(@PathVariable UUID groupId, @Valid @RequestBody CreateExpenseRequest req) {
         ExpenseGroup group = groupRepo.findById(groupId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
         GroupMember payer = memberRepo.findById(req.paidByMemberId())
@@ -184,7 +201,25 @@ public class ExpenseController {
                 Map.of("expenseId", saved.getId(), "totalAmount", saved.getTotalAmount())
         );
 
-        return saved;
+        return toSummaryResponse(saved);
+    }
+
+    private ExpenseSummaryResponse toSummaryResponse(Expense exp) {
+        GroupMember payer = exp.getPaidByMember();
+        PayerSummaryDto payerDto = payer != null
+                ? new PayerSummaryDto(payer.getId(), payer.getDisplayName(), payer.getRole())
+                : null;
+        return new ExpenseSummaryResponse(
+                exp.getId(),
+                exp.getTitle(),
+                exp.getTotalAmount(),
+                exp.getSplitType(),
+                exp.getReceiptUrl(),
+                exp.getLocation(),
+                exp.getNote(),
+                exp.getCreatedAt(),
+                payerDto
+        );
     }
 
     private ExpenseDetailResponse toDetailResponse(Expense exp) {

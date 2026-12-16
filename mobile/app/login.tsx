@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   Animated,
   Easing,
   Image,
@@ -15,17 +13,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { api } from '@/services/api';
-import { SoundPressable as Pressable } from '@/components/SoundPressable';
-import { GoogleLogo } from '@/components/GoogleLogo';
-import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
-import { MascotMood, SplitMateMascot } from '@/components/SplitMateMascot';
-import { playSfx } from '@/services/sound';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useAuth } from '@/context/AuthContext';
-import { cardShadow, Theme } from '@/constants/Theme';
 import Reanimated, {
   Easing as ReanimatedEasing,
   useAnimatedStyle,
@@ -43,6 +33,51 @@ import Svg, {
   RadialGradient as SvgRadialGradient,
   Stop as SvgStop,
 } from 'react-native-svg';
+
+import { GoogleLogo } from '@/components/GoogleLogo';
+import { LucianButton, LucianSegmentedControl } from '@/components/LucianComponents';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { MascotMood, SplitMateMascot } from '@/components/SplitMateMascot';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
+import { useAuth } from '@/context/AuthContext';
+import { useAppTheme } from '@/context/ThemeContext';
+import { api } from '@/services/api';
+import { playSfx } from '@/services/sound';
+
+const HERO_CAT_SIZE = 136;
+const HERO_CAT_FULL = require('@/assets/images/cat-hero-full.png');
+const HERO_CAT_EYES_CLOSED = require('@/assets/images/cat-hero-eyes-closed.png');
+
+const ORBIT_ICONS = {
+  coffee: require('@/assets/images/orbit-coffee.png'),
+  coin: require('@/assets/images/orbit-coin.png'),
+  qr: require('@/assets/images/orbit-qr.png'),
+  pizza: require('@/assets/images/orbit-pizza.png'),
+  ticket: require('@/assets/images/orbit-ticket.png'),
+  bag: require('@/assets/images/orbit-bag.png'),
+};
+
+const ORBIT_CX = 155;
+const ORBIT_CY = 82;
+const ORBIT_RX = 114;
+const ORBIT_RY = 80;
+
+const ORBIT_ITEMS: Array<{
+  key: string;
+  source: keyof typeof ORBIT_ICONS;
+  angleDeg: number;
+  size: number;
+  rotate: string;
+}> = [
+  { key: 'coffee', source: 'coffee', angleDeg: -130, size: 38, rotate: '-10deg' },
+  { key: 'qr-top', source: 'qr', angleDeg: -72, size: 30, rotate: '12deg' },
+  { key: 'pizza', source: 'pizza', angleDeg: -34, size: 40, rotate: '14deg' },
+  { key: 'ticket', source: 'ticket', angleDeg: 4, size: 40, rotate: '10deg' },
+  { key: 'bag', source: 'bag', angleDeg: 40, size: 40, rotate: '8deg' },
+  { key: 'qr-bot', source: 'qr', angleDeg: 142, size: 32, rotate: '-12deg' },
+  { key: 'coin', source: 'coin', angleDeg: 180, size: 36, rotate: '-12deg' },
+];
 
 function GoldSparkle({ size = 18 }: { size?: number }) {
   return (
@@ -65,41 +100,6 @@ function GoldSparkle({ size = 18 }: { size?: number }) {
   );
 }
 
-const HERO_CAT_SIZE = 144;
-const HERO_CAT_FULL = require('@/assets/images/cat-hero-full.png');
-const HERO_CAT_EYES_CLOSED = require('@/assets/images/cat-hero-eyes-closed.png');
-const SPLITMATE_WORDMARK = require('@/assets/images/splitmate-wordmark.png');
-
-const ORBIT_ICONS = {
-  coffee: require('@/assets/images/orbit-coffee.png'),
-  coin: require('@/assets/images/orbit-coin.png'),
-  qr: require('@/assets/images/orbit-qr.png'),
-  pizza: require('@/assets/images/orbit-pizza.png'),
-  ticket: require('@/assets/images/orbit-ticket.png'),
-  bag: require('@/assets/images/orbit-bag.png'),
-};
-
-const ORBIT_CX = 155;
-const ORBIT_CY = 82;
-const ORBIT_RX = 114;
-const ORBIT_RY = 84;
-
-const ORBIT_ITEMS: Array<{
-  key: string;
-  source: keyof typeof ORBIT_ICONS;
-  angleDeg: number;
-  size: number;
-  rotate: string;
-}> = [
-    { key: 'coffee', source: 'coffee', angleDeg: -130, size: 40, rotate: '-10deg' },
-    { key: 'qr-top', source: 'qr', angleDeg: -72, size: 32, rotate: '12deg' },
-    { key: 'pizza', source: 'pizza', angleDeg: -34, size: 42, rotate: '14deg' },
-    { key: 'ticket', source: 'ticket', angleDeg: 4, size: 42, rotate: '10deg' },
-    { key: 'bag', source: 'bag', angleDeg: 40, size: 42, rotate: '8deg' },
-    { key: 'qr-bot', source: 'qr', angleDeg: 142, size: 34, rotate: '-12deg' },
-    { key: 'coin', source: 'coin', angleDeg: 180, size: 38, rotate: '-12deg' },
-  ];
-
 function extractFriendlyError(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
   try {
@@ -114,10 +114,13 @@ function extractFriendlyError(err: unknown, fallback: string): string {
 export default function LoginScreen() {
   const router = useRouter();
   const { signIn, signUp, signInGoogle } = useAuth();
+  const { colors, isDark, shadowStyle } = useAppTheme();
+
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [authMood, setAuthMood] = useState<MascotMood>('idle');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
@@ -135,108 +138,7 @@ export default function LoginScreen() {
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const t = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
-    return () => clearTimeout(t);
-  }, [resendCooldown]);
-
-  const openForgotModal = () => {
-    Keyboard.dismiss();
-    setForgotLoading(false);
-    setForgotEmail(email.trim());
-    setOtpCode('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setDevOtpHint(null);
-    setForgotStep('email');
-    setForgotMood('idle');
-    setForgotMsg(null);
-    setForgotVisible(true);
-  };
-
-  const handleSendOtp = async () => {
-    const target = forgotEmail.trim().toLowerCase();
-    if (!target || !target.includes('@')) {
-      setForgotMood('error');
-      setForgotMsg('Vui lòng nhập email hợp lệ.');
-      return;
-    }
-    try {
-      setForgotLoading(true);
-      setForgotMood('loading');
-      setForgotMsg('Matey đang gửi mã OTP tới email...');
-      const res = await api.forgotPassword(target);
-      setForgotMood('success');
-      setForgotMsg(res.message);
-      setDevOtpHint(res.devMode && res.devOtp ? res.devOtp : null);
-      setResendCooldown(45);
-      setForgotStep('otp');
-      playSfx('pop');
-    } catch (e: unknown) {
-      setForgotMood('error');
-      setForgotMsg(extractFriendlyError(e, 'Không gửi được mã OTP.'));
-    } finally {
-      setForgotLoading(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    const code = otpCode.trim();
-    if (!/^\d{6}$/.test(code)) {
-      setForgotMood('error');
-      setForgotMsg('Mã OTP phải gồm đúng 6 chữ số.');
-      return;
-    }
-    try {
-      setForgotLoading(true);
-      setForgotMood('loading');
-      setForgotMsg('Đang kiểm tra mã OTP...');
-      const res = await api.verifyResetOtp(forgotEmail.trim().toLowerCase(), code);
-      if (res.valid) {
-        setForgotMood('success');
-        setForgotMsg(res.message);
-        setForgotStep('newpass');
-        playSfx('success');
-      }
-    } catch (e: unknown) {
-      setForgotMood('error');
-      setForgotMsg(extractFriendlyError(e, 'Mã OTP không đúng hoặc đã hết hạn.'));
-    } finally {
-      setForgotLoading(false);
-    }
-  };
-
-  const handleResetPassword = async () => {
-    if (newPassword.length < 6) {
-      setForgotMood('error');
-      setForgotMsg('Mật khẩu mới cần tối thiểu 6 ký tự.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setForgotMood('error');
-      setForgotMsg('Mật khẩu xác nhận chưa khớp.');
-      return;
-    }
-    try {
-      setForgotLoading(true);
-      setForgotMood('loading');
-      setForgotMsg('Đang cập nhật mật khẩu mới...');
-      await api.resetPassword(forgotEmail.trim().toLowerCase(), otpCode.trim(), newPassword);
-      playSfx('success');
-      setEmail(forgotEmail.trim().toLowerCase());
-      setPassword('');
-      setForgotVisible(false);
-      setAuthMood('success');
-      setAuthMsg('Đổi mật khẩu thành công! Bạn đăng nhập với mật khẩu mới nhé.');
-    } catch (e: unknown) {
-      setForgotMood('error');
-      setForgotMsg(extractFriendlyError(e, 'Không đặt lại được mật khẩu.'));
-    } finally {
-      setForgotLoading(false);
-    }
-  };
-
+  // Matey eye-blink, breathe & floating food/sticker animations
   const floatA = useRef(new Animated.Value(0)).current;
   const floatB = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(0)).current;
@@ -358,6 +260,108 @@ export default function LoginScreen() {
     };
   }, [floatA, floatB, pulseAnim]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
+
+  const openForgotModal = () => {
+    Keyboard.dismiss();
+    setForgotLoading(false);
+    setForgotEmail(email.trim());
+    setOtpCode('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setDevOtpHint(null);
+    setForgotStep('email');
+    setForgotMood('idle');
+    setForgotMsg(null);
+    setForgotVisible(true);
+  };
+
+  const handleSendOtp = async () => {
+    const target = forgotEmail.trim().toLowerCase();
+    if (!target || !target.includes('@')) {
+      setForgotMood('error');
+      setForgotMsg('Vui lòng nhập email hợp lệ.');
+      return;
+    }
+    try {
+      setForgotLoading(true);
+      setForgotMood('loading');
+      setForgotMsg('Matey đang gửi mã OTP tới email...');
+      const res = await api.forgotPassword(target);
+      setForgotMood('success');
+      setForgotMsg(res.message);
+      setDevOtpHint(res.devMode && res.devOtp ? res.devOtp : null);
+      setResendCooldown(45);
+      setForgotStep('otp');
+      playSfx('pop');
+    } catch (e: unknown) {
+      setForgotMood('error');
+      setForgotMsg(extractFriendlyError(e, 'Không gửi được mã OTP.'));
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    const code = otpCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setForgotMood('error');
+      setForgotMsg('Mã OTP phải gồm đúng 6 chữ số.');
+      return;
+    }
+    try {
+      setForgotLoading(true);
+      setForgotMood('loading');
+      setForgotMsg('Đang kiểm tra mã OTP...');
+      const res = await api.verifyResetOtp(forgotEmail.trim().toLowerCase(), code);
+      if (res.valid) {
+        setForgotMood('success');
+        setForgotMsg(res.message);
+        setForgotStep('newpass');
+        playSfx('success');
+      }
+    } catch (e: unknown) {
+      setForgotMood('error');
+      setForgotMsg(extractFriendlyError(e, 'Mã OTP không đúng hoặc đã hết hạn.'));
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (newPassword.length < 6) {
+      setForgotMood('error');
+      setForgotMsg('Mật khẩu mới cần tối thiểu 6 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setForgotMood('error');
+      setForgotMsg('Mật khẩu xác nhận chưa khớp.');
+      return;
+    }
+    try {
+      setForgotLoading(true);
+      setForgotMood('loading');
+      setForgotMsg('Đang cập nhật mật khẩu mới...');
+      await api.resetPassword(forgotEmail.trim().toLowerCase(), otpCode.trim(), newPassword);
+      playSfx('success');
+      setEmail(forgotEmail.trim().toLowerCase());
+      setPassword('');
+      setForgotVisible(false);
+      setAuthMood('success');
+      setAuthMsg('Đổi mật khẩu thành công! Bạn đăng nhập với mật khẩu mới nhé.');
+    } catch (e: unknown) {
+      setForgotMood('error');
+      setForgotMsg(extractFriendlyError(e, 'Không đặt lại được mật khẩu.'));
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (!email.trim() || !password.trim() || (isRegister && !name.trim())) {
       setAuthMood('error');
@@ -379,7 +383,7 @@ export default function LoginScreen() {
       setTimeout(() => router.replace('/(tabs)'), 450);
     } catch (e: unknown) {
       setAuthMood('error');
-      setAuthMsg(e instanceof Error ? e.message : 'Kiểm tra lại kết nối tới máy chủ');
+      setAuthMsg(extractFriendlyError(e, 'Kiểm tra lại kết nối tới máy chủ'));
     } finally {
       setLoading(false);
     }
@@ -397,25 +401,60 @@ export default function LoginScreen() {
       setTimeout(() => router.replace('/(tabs)'), 450);
     } catch (e: unknown) {
       setAuthMood('error');
-      setAuthMsg(e instanceof Error ? e.message : 'Không đăng nhập được bằng Google');
+      setAuthMsg(extractFriendlyError(e, 'Không đăng nhập được bằng Google'));
     } finally {
       setLoading(false);
     }
   };
 
+  const feedbackBoxBg = (mood: MascotMood) => {
+    if (mood === 'error') {
+      return isDark ? 'rgba(251, 113, 133, 0.14)' : '#FEE2E2';
+    }
+    if (mood === 'success') {
+      return colors.primaryLight;
+    }
+    return colors.champagne100;
+  };
+
+  const feedbackTextColor = (mood: MascotMood) => {
+    if (mood === 'error') return colors.error;
+    if (mood === 'success') return colors.primaryDark;
+    return colors.champagne600;
+  };
+
+  const cardSurfaceStyle = {
+    backgroundColor: isDark ? colors.card : 'rgba(255, 255, 255, 0.94)',
+    borderColor: isDark ? colors.border : 'rgba(124, 58, 237, 0.10)',
+  };
+
+  const inputRowThemeStyle = {
+    backgroundColor: colors.surfaceSubtle,
+    borderColor: colors.border,
+  };
+
   return (
-    <View style={styles.root}>
-      <MintVioletBackdrop />
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <MintVioletBackdrop subtle />
+
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
         <KeyboardAvoidingView
           style={styles.safeArea}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-            {/* Hero Logo Zone with Glowing Ring & Kawaii Orbit Stickers */}
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Top Utility Bar */}
+            <View style={styles.topUtilityRow}>
+              <ThemeToggleButton size={38} />
+            </View>
+
+            {/* Hero Zone: Blinking/Breathing Matey + Floating Food & Expense Stickers (Theme-Synced) */}
             <View style={styles.brandWrap}>
               <View style={styles.orbitStage}>
-                {/* Soft luminous aura radiating outward from the cat, ending cleanly above SplitMate */}
                 <Animated.View
                   pointerEvents="none"
                   style={[
@@ -438,27 +477,40 @@ export default function LoginScreen() {
                 >
                   <Svg width="100%" height="100%" viewBox="0 0 200 200">
                     <Defs>
-                      <SvgRadialGradient id="catBubbleFill" cx="50%" cy="46%" r="50%">
-                        <SvgStop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
-                        <SvgStop offset="42%" stopColor="#FFFFFF" stopOpacity="0.62" />
-                        <SvgStop offset="72%" stopColor="#D1FAE5" stopOpacity="0.34" />
-                        <SvgStop offset="92%" stopColor="#FFFFFF" stopOpacity="0.16" />
-                        <SvgStop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                      </SvgRadialGradient>
+                      <SvgLinearGradient id="catBubbleLinear" x1="0.15" y1="0" x2="0.85" y2="1">
+                        <SvgStop
+                          offset="0%"
+                          stopColor={isDark ? '#2DD4BF' : '#7C3AED'}
+                          stopOpacity={isDark ? '0.09' : '0.18'}
+                        />
+                        <SvgStop
+                          offset="100%"
+                          stopColor={isDark ? '#8B5CF6' : '#0D9488'}
+                          stopOpacity={isDark ? '0.12' : '0.16'}
+                        />
+                      </SvgLinearGradient>
                       <SvgLinearGradient id="catBubbleRim" x1="0.5" y1="0" x2="0.5" y2="1">
-                        <SvgStop offset="0%" stopColor="#FFFFFF" stopOpacity="0.9" />
-                        <SvgStop offset="55%" stopColor="#FFFFFF" stopOpacity="0.35" />
+                        <SvgStop
+                          offset="0%"
+                          stopColor={isDark ? '#2DD4BF' : '#7C3AED'}
+                          stopOpacity={isDark ? '0.45' : '0.42'}
+                        />
+                        <SvgStop
+                          offset="65%"
+                          stopColor={isDark ? '#A78BFA' : '#10B981'}
+                          stopOpacity={isDark ? '0.24' : '0.26'}
+                        />
                         <SvgStop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
                       </SvgLinearGradient>
                     </Defs>
-                    <SvgCircle cx="100" cy="100" r="97" fill="url(#catBubbleFill)" />
+                    <SvgCircle cx="100" cy="100" r="86" fill="url(#catBubbleLinear)" />
                     <SvgCircle
                       cx="100"
                       cy="100"
-                      r="90"
+                      r="86"
                       fill="none"
                       stroke="url(#catBubbleRim)"
-                      strokeWidth="2.5"
+                      strokeWidth="1.8"
                     />
                   </Svg>
                 </Animated.View>
@@ -469,8 +521,8 @@ export default function LoginScreen() {
                   style={[
                     styles.orbitSticker,
                     {
-                      top: 26,
-                      left: 22,
+                      top: 22,
+                      left: 24,
                       transform: [
                         {
                           scale: pulseAnim.interpolate({
@@ -482,14 +534,14 @@ export default function LoginScreen() {
                     },
                   ]}
                 >
-                  <GoldSparkle size={20} />
+                  <GoldSparkle size={18} />
                 </Animated.View>
                 <Animated.View
                   pointerEvents="none"
                   style={[
                     styles.orbitSticker,
                     {
-                      top: 86,
+                      top: 82,
                       left: 56,
                       transform: [
                         {
@@ -502,14 +554,14 @@ export default function LoginScreen() {
                     },
                   ]}
                 >
-                  <GoldSparkle size={14} />
+                  <GoldSparkle size={13} />
                 </Animated.View>
                 <Animated.View
                   pointerEvents="none"
                   style={[
                     styles.orbitSticker,
                     {
-                      top: 32,
+                      top: 28,
                       right: 26,
                       transform: [
                         {
@@ -529,8 +581,8 @@ export default function LoginScreen() {
                   style={[
                     styles.orbitSticker,
                     {
-                      bottom: 66,
-                      right: 14,
+                      bottom: 52,
+                      right: 16,
                       transform: [
                         {
                           scale: pulseAnim.interpolate({
@@ -542,10 +594,10 @@ export default function LoginScreen() {
                     },
                   ]}
                 >
-                  <GoldSparkle size={18} />
+                  <GoldSparkle size={16} />
                 </Animated.View>
 
-                {/* Illustrated kawaii stickers floating around Mascot on a shared polar ring */}
+                {/* Floating Food, Drink, Ticket, Shopping & QR Stickers around Matey */}
                 {ORBIT_ITEMS.map((item, idx) => {
                   const rad = (item.angleDeg * Math.PI) / 180;
                   const left = ORBIT_CX + ORBIT_RX * Math.cos(rad) - item.size / 2;
@@ -579,55 +631,74 @@ export default function LoginScreen() {
                   );
                 })}
 
-                <View style={styles.logoWrap}>
-                  <Reanimated.View style={[styles.catHeroStage, catBreatheStyle]}>
-                    <Image
-                      source={HERO_CAT_FULL}
-                      style={styles.catHeroImg}
-                      resizeMode="contain"
-                    />
-                    <Reanimated.Image
-                      source={HERO_CAT_EYES_CLOSED}
-                      style={[styles.catHeroImg, styles.catEyesOverlay, catBlinkStyle]}
-                      resizeMode="contain"
-                    />
-                  </Reanimated.View>
-                  <Image
-                    source={SPLITMATE_WORDMARK}
-                    style={styles.wordmarkImg}
+                {/* Blinking & Breathing Matey */}
+                <Reanimated.View style={[styles.catHeroStage, catBreatheStyle]}>
+                  <Image source={HERO_CAT_FULL} style={styles.catHeroImg} resizeMode="contain" />
+                  <Reanimated.Image
+                    source={HERO_CAT_EYES_CLOSED}
+                    style={[styles.catHeroImg, styles.catEyesOverlay, catBlinkStyle]}
                     resizeMode="contain"
                   />
-                </View>
+                </Reanimated.View>
               </View>
-              <Text style={styles.brandSub}>Chia tiền nhóm siêu vui • Quét VietQR cái rụp</Text>
+
+              <Text style={styles.wordmarkText}>
+                <Text style={{ color: isDark ? '#2DD4BF' : '#00A87E' }}>Split</Text>
+                <Text style={{ color: isDark ? '#FFFFFF' : '#191F28' }}>Mate</Text>
+              </Text>
+
+              <View
+                style={[
+                  styles.taglinePill,
+                  {
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.82)',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(124, 58, 237, 0.14)',
+                  },
+                ]}
+              >
+                <Text style={[styles.taglineText, { color: isDark ? '#E2E8F0' : '#334155' }]}>
+                  Chia bill nhóm • Quay chốt kèo • VietQR
+                </Text>
+              </View>
             </View>
 
-            {/* Auth Card */}
-            <View style={[styles.card, cardShadow]}>
-              <View style={styles.modeSwitch}>
-                <Pressable
-                  style={[styles.modeTab, !isRegister && styles.modeTabActive]}
-                  onPress={() => setIsRegister(false)}
-                >
-                  <Text style={[styles.modeText, !isRegister && styles.modeTextActive]}>Đăng nhập</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.modeTab, isRegister && styles.modeTabActive]}
-                  onPress={() => setIsRegister(true)}
-                >
-                  <Text style={[styles.modeText, isRegister && styles.modeTextActive]}>Đăng ký</Text>
-                </Pressable>
-              </View>
+            {/* Glassmorphism Auth Card */}
+            <View style={[styles.card, cardSurfaceStyle, shadowStyle]}>
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.cardTopHighlight,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(255, 255, 255, 0.16)'
+                      : 'rgba(255, 255, 255, 0.90)',
+                  },
+                ]}
+              />
+
+              <LucianSegmentedControl
+                options={[
+                  { value: 'login', label: 'Đăng nhập', icon: 'log-in-outline' },
+                  { value: 'register', label: 'Đăng ký', icon: 'person-add-outline' },
+                ]}
+                value={isRegister ? 'register' : 'login'}
+                onChange={(val) => {
+                  setIsRegister(val === 'register');
+                  setAuthMsg(null);
+                  setAuthMood('idle');
+                }}
+                accent="violet"
+              />
 
               {isRegister ? (
                 <View style={styles.field}>
-                  <Text style={styles.label}>Họ và tên</Text>
-                  <View style={styles.inputRow}>
-                    <Ionicons name="person-outline" size={18} color={Theme.textMuted} />
+                  <Text style={[styles.label, { color: colors.textMuted }]}>Họ và tên</Text>
+                  <View style={[styles.inputRow, inputRowThemeStyle]}>
+                    <Ionicons name="person-outline" size={18} color={colors.textMuted} />
                     <TextInput
-                      style={styles.input}
+                      style={[styles.input, { color: colors.text }]}
                       placeholder="Nguyễn Văn An"
-                      placeholderTextColor={Theme.textMuted}
+                      placeholderTextColor={colors.textLight}
                       value={name}
                       onChangeText={setName}
                     />
@@ -636,13 +707,13 @@ export default function LoginScreen() {
               ) : null}
 
               <View style={styles.field}>
-                <Text style={styles.label}>Email</Text>
-                <View style={styles.inputRow}>
-                  <Ionicons name="mail-outline" size={18} color={Theme.textMuted} />
+                <Text style={[styles.label, { color: colors.textMuted }]}>Email</Text>
+                <View style={[styles.inputRow, inputRowThemeStyle]}>
+                  <Ionicons name="mail-outline" size={18} color={colors.textMuted} />
                   <TextInput
-                    style={styles.input}
+                    style={[styles.input, { color: colors.text }]}
                     placeholder="an@splitmate.vn"
-                    placeholderTextColor={Theme.textMuted}
+                    placeholderTextColor={colors.textLight}
                     autoCapitalize="none"
                     keyboardType="email-address"
                     value={email}
@@ -652,17 +723,24 @@ export default function LoginScreen() {
               </View>
 
               <View style={styles.field}>
-                <Text style={styles.label}>Mật khẩu</Text>
-                <View style={styles.inputRow}>
-                  <Ionicons name="lock-closed-outline" size={18} color={Theme.textMuted} />
+                <Text style={[styles.label, { color: colors.textMuted }]}>Mật khẩu</Text>
+                <View style={[styles.inputRow, inputRowThemeStyle]}>
+                  <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
                   <TextInput
-                    style={styles.input}
+                    style={[styles.input, { color: colors.text }]}
                     placeholder="••••••••"
-                    placeholderTextColor={Theme.textMuted}
-                    secureTextEntry
+                    placeholderTextColor={colors.textLight}
+                    secureTextEntry={!showPassword}
                     value={password}
                     onChangeText={setPassword}
                   />
+                  <Pressable hitSlop={8} onPress={() => setShowPassword((prev) => !prev)}>
+                    <Ionicons
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={18}
+                      color={colors.textMuted}
+                    />
+                  </Pressable>
                 </View>
                 {!isRegister ? (
                   <View style={styles.forgotLinkRow}>
@@ -671,62 +749,60 @@ export default function LoginScreen() {
                       style={({ pressed }) => [styles.forgotLinkBtn, pressed && styles.pressed]}
                       onPress={openForgotModal}
                     >
-                      <Text style={styles.forgotLinkText}>Quên mật khẩu?</Text>
+                      <Text style={[styles.forgotLinkText, { color: colors.primary }]}>
+                        Quên mật khẩu?
+                      </Text>
                     </Pressable>
                   </View>
                 ) : null}
               </View>
 
               {authMsg ? (
-                <View
-                  style={[
-                    styles.authFeedbackBox,
-                    authMood === 'error' && styles.authFeedbackErr,
-                    authMood === 'success' && styles.authFeedbackOk,
-                  ]}
-                >
+                <View style={[styles.authFeedbackBox, { backgroundColor: feedbackBoxBg(authMood) }]}>
                   <View style={styles.authFeedbackRow}>
                     <SplitMateMascot mood={authMood} size={38} />
-                    <Text
-                      style={[
-                        styles.authFeedbackText,
-                        authMood === 'error' && { color: Theme.error },
-                        authMood === 'success' && { color: Theme.primaryDark },
-                      ]}
-                    >
+                    <Text style={[styles.authFeedbackText, { color: feedbackTextColor(authMood) }]}>
                       {authMsg}
                     </Text>
                   </View>
                 </View>
               ) : null}
 
-              <Pressable
-                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                onPress={handleSubmit}
+              <LucianButton
+                label={
+                  loading
+                    ? 'Đang xử lý...'
+                    : isRegister
+                      ? 'Tạo tài khoản'
+                      : 'Đăng nhập'
+                }
+                variant="primary"
+                iconRight={loading ? undefined : 'arrow-forward'}
                 disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>
-                    {isRegister ? 'Tạo tài khoản' : 'Đăng nhập'}
-                  </Text>
-                )}
-              </Pressable>
+                shimmer={false}
+                onPress={handleSubmit}
+              />
 
               <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>hoặc</Text>
-                <View style={styles.dividerLine} />
+                <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                <Text style={[styles.dividerText, { color: colors.textMuted }]}>hoặc</Text>
+                <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
               </View>
 
               <Pressable
-                style={({ pressed }) => [styles.googleBtn, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.googleBtn,
+                  {
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#FFFFFF',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(124, 58, 237, 0.14)',
+                  },
+                  pressed && styles.pressed,
+                ]}
                 onPress={handleGoogle}
                 disabled={loading}
               >
                 <GoogleLogo size={20} />
-                <Text style={styles.googleBtnText}>
+                <Text style={[styles.googleBtnText, { color: colors.text }]}>
                   {isRegister ? 'Đăng ký với Google' : 'Đăng nhập với Google'}
                 </Text>
               </Pressable>
@@ -745,7 +821,7 @@ export default function LoginScreen() {
         }}
       >
         <KeyboardAvoidingView
-          style={styles.modalOverlay}
+          style={[styles.modalOverlay, { backgroundColor: colors.backdropScrim }]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <ScrollView
@@ -753,232 +829,258 @@ export default function LoginScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <View style={[styles.modalCard, cardShadow]}>
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTitleRow}>
-                <SplitMateMascot mood={forgotMood} size={46} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.modalTitle}>Quên mật khẩu</Text>
-                  <Text style={styles.modalSub}>
-                    {forgotStep === 'email'
-                      ? 'Bước 1/3 • Nhập email tài khoản'
-                      : forgotStep === 'otp'
-                        ? 'Bước 2/3 • Nhập mã OTP 6 số'
-                        : 'Bước 3/3 • Đặt mật khẩu mới'}
+            <View
+              style={[
+                styles.modalCard,
+                {
+                  backgroundColor: colors.modalBg,
+                  borderColor: colors.border,
+                },
+                shadowStyle,
+              ]}
+            >
+              <View style={styles.modalHeader}>
+                <View style={styles.modalTitleRow}>
+                  <SplitMateMascot mood={forgotMood} size={46} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.modalTitle, { color: colors.text }]}>Quên mật khẩu</Text>
+                    <Text style={[styles.modalSub, { color: colors.textMuted }]}>
+                      {forgotStep === 'email'
+                        ? 'Bước 1/3 • Nhập email tài khoản'
+                        : forgotStep === 'otp'
+                          ? 'Bước 2/3 • Nhập mã OTP 6 số'
+                          : 'Bước 3/3 • Đặt mật khẩu mới'}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  hitSlop={10}
+                  disabled={forgotLoading}
+                  onPress={() => setForgotVisible(false)}
+                  style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceSubtle }]}
+                >
+                  <Ionicons name="close" size={20} color={colors.textMuted} />
+                </Pressable>
+              </View>
+
+              {forgotMsg ? (
+                <View style={[styles.authFeedbackBox, { backgroundColor: feedbackBoxBg(forgotMood) }]}>
+                  <Text style={[styles.modalFeedbackText, { color: feedbackTextColor(forgotMood) }]}>
+                    {forgotMsg}
                   </Text>
                 </View>
-              </View>
-              <Pressable
-                hitSlop={10}
-                disabled={forgotLoading}
-                onPress={() => setForgotVisible(false)}
-                style={styles.modalCloseBtn}
-              >
-                <Ionicons name="close" size={20} color={Theme.textMuted} />
-              </Pressable>
-            </View>
+              ) : null}
 
-            {forgotMsg ? (
-              <View
-                style={[
-                  styles.authFeedbackBox,
-                  forgotMood === 'error' && styles.authFeedbackErr,
-                  forgotMood === 'success' && styles.authFeedbackOk,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.modalFeedbackText,
-                    forgotMood === 'error' && { color: Theme.error },
-                    forgotMood === 'success' && { color: Theme.primaryDark },
-                  ]}
-                >
-                  {forgotMsg}
-                </Text>
-              </View>
-            ) : null}
-
-                {forgotStep === 'email' ? (
-                  <>
-                    <View style={styles.field}>
-                      <Text style={styles.label}>Email đã đăng ký</Text>
-                      <View style={styles.inputRow}>
-                        <Ionicons name="mail-outline" size={18} color={Theme.textMuted} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="an@splitmate.vn"
-                          placeholderTextColor={Theme.textMuted}
-                          autoCapitalize="none"
-                          keyboardType="email-address"
-                          value={forgotEmail}
-                          onChangeText={setForgotEmail}
-                        />
-                      </View>
-                    </View>
-                    <Pressable
-                      style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                      onPress={handleSendOtp}
-                      disabled={forgotLoading}
-                    >
-                      {forgotLoading ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.primaryBtnText}>Gửi mã OTP</Text>
-                      )}
-                    </Pressable>
-                  </>
-                ) : null}
-
-                {forgotStep === 'otp' ? (
-                  <>
-                    {devOtpHint ? (
-                      <Pressable
-                        onPress={() => setOtpCode(devOtpHint)}
-                        style={styles.devOtpChip}
-                      >
-                        <Ionicons name="key-outline" size={14} color={Theme.primaryDark} />
-                        <Text style={styles.devOtpText}>
-                          Dev OTP: <Text style={{ fontWeight: '900' }}>{devOtpHint}</Text> (Chạm để điền nhanh)
-                        </Text>
-                      </Pressable>
-                    ) : null}
-
-                    <View style={styles.field}>
-                      <View style={styles.otpLabelRow}>
-                        <Text style={styles.label}>Mã OTP 6 số</Text>
-                        <Pressable
-                          disabled={resendCooldown > 0 || forgotLoading}
-                          onPress={handleSendOtp}
-                        >
-                          <Text
-                            style={[
-                              styles.resendText,
-                              (resendCooldown > 0 || forgotLoading) && styles.resendDisabled,
-                            ]}
-                          >
-                            {resendCooldown > 0 ? `Gửi lại (${resendCooldown}s)` : 'Gửi lại mã'}
-                          </Text>
-                        </Pressable>
-                      </View>
+              {forgotStep === 'email' ? (
+                <>
+                  <View style={styles.field}>
+                    <Text style={[styles.label, { color: colors.textMuted }]}>Email đã đăng ký</Text>
+                    <View style={[styles.inputRow, inputRowThemeStyle]}>
+                      <Ionicons name="mail-outline" size={18} color={colors.textMuted} />
                       <TextInput
-                        style={styles.otpInput}
-                        placeholder="000000"
-                        placeholderTextColor={Theme.textLight}
-                        keyboardType="number-pad"
-                        maxLength={6}
-                        value={otpCode}
-                        onChangeText={(val) => setOtpCode(val.replace(/\D/g, '').slice(0, 6))}
+                        style={[styles.input, { color: colors.text }]}
+                        placeholder="an@splitmate.vn"
+                        placeholderTextColor={colors.textLight}
+                        autoCapitalize="none"
+                        keyboardType="email-address"
+                        value={forgotEmail}
+                        onChangeText={setForgotEmail}
                       />
                     </View>
+                  </View>
+                  <LucianButton
+                    label={forgotLoading ? 'Đang gửi OTP...' : 'Gửi mã OTP'}
+                    variant="primary"
+                    disabled={forgotLoading}
+                    shimmer={false}
+                    onPress={handleSendOtp}
+                  />
+                </>
+              ) : null}
 
+              {forgotStep === 'otp' ? (
+                <>
+                  {devOtpHint ? (
                     <Pressable
-                      style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                      onPress={handleVerifyOtp}
-                      disabled={forgotLoading}
+                      onPress={() => setOtpCode(devOtpHint)}
+                      style={[
+                        styles.devOtpChip,
+                        {
+                          backgroundColor: colors.primaryLight,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}
                     >
-                      {forgotLoading ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.primaryBtnText}>Xác nhận OTP</Text>
-                      )}
+                      <Ionicons name="key-outline" size={14} color={colors.primaryDark} />
+                      <Text style={[styles.devOtpText, { color: colors.primaryDark }]}>
+                        Dev OTP: <Text style={{ fontWeight: '900' }}>{devOtpHint}</Text> (Chạm để điền nhanh)
+                      </Text>
                     </Pressable>
+                  ) : null}
 
-                    <Pressable
-                      onPress={() => {
-                        setForgotStep('email');
-                        setForgotMood('idle');
-                        setForgotMsg('Nhập email muốn nhận mã OTP.');
-                      }}
-                      style={styles.backLinkBtn}
-                    >
-                      <Text style={styles.backLinkText}>Đổi email khác</Text>
-                    </Pressable>
-                  </>
-                ) : null}
-
-                {forgotStep === 'newpass' ? (
-                  <>
-                    <View style={styles.field}>
-                      <Text style={styles.label}>Mật khẩu mới (tối thiểu 6 ký tự)</Text>
-                      <View style={styles.inputRow}>
-                        <Ionicons name="lock-closed-outline" size={18} color={Theme.textMuted} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="••••••"
-                          placeholderTextColor={Theme.textMuted}
-                          secureTextEntry
-                          value={newPassword}
-                          onChangeText={setNewPassword}
-                        />
-                      </View>
+                  <View style={styles.field}>
+                    <View style={styles.otpLabelRow}>
+                      <Text style={[styles.label, { color: colors.textMuted }]}>Mã OTP 6 số</Text>
+                      <Pressable
+                        disabled={resendCooldown > 0 || forgotLoading}
+                        onPress={handleSendOtp}
+                      >
+                        <Text
+                          style={[
+                            styles.resendText,
+                            {
+                              color:
+                                resendCooldown > 0 || forgotLoading
+                                  ? colors.textLight
+                                  : colors.primary,
+                            },
+                          ]}
+                        >
+                          {resendCooldown > 0 ? `Gửi lại (${resendCooldown}s)` : 'Gửi lại mã'}
+                        </Text>
+                      </Pressable>
                     </View>
+                    <TextInput
+                      style={[
+                        styles.otpInput,
+                        {
+                          borderColor: colors.primary,
+                          backgroundColor: colors.surfaceSubtle,
+                          color: colors.text,
+                        },
+                      ]}
+                      placeholder="000000"
+                      placeholderTextColor={colors.textLight}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      value={otpCode}
+                      onChangeText={(val) => setOtpCode(val.replace(/\D/g, '').slice(0, 6))}
+                    />
+                  </View>
 
-                    <View style={styles.field}>
-                      <Text style={styles.label}>Xác nhận mật khẩu mới</Text>
-                      <View style={styles.inputRow}>
-                        <Ionicons name="shield-checkmark-outline" size={18} color={Theme.textMuted} />
-                        <TextInput
-                          style={styles.input}
-                          placeholder="••••••"
-                          placeholderTextColor={Theme.textMuted}
-                          secureTextEntry
-                          value={confirmPassword}
-                          onChangeText={setConfirmPassword}
-                        />
-                      </View>
+                  <LucianButton
+                    label={forgotLoading ? 'Đang kiểm tra...' : 'Xác nhận OTP'}
+                    variant="primary"
+                    disabled={forgotLoading}
+                    shimmer={false}
+                    onPress={handleVerifyOtp}
+                  />
+
+                  <Pressable
+                    onPress={() => {
+                      setForgotStep('email');
+                      setForgotMood('idle');
+                      setForgotMsg('Nhập email muốn nhận mã OTP.');
+                    }}
+                    style={styles.backLinkBtn}
+                  >
+                    <Text style={[styles.backLinkText, { color: colors.textMuted }]}>
+                      Đổi email khác
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+
+              {forgotStep === 'newpass' ? (
+                <>
+                  <View style={styles.field}>
+                    <Text style={[styles.label, { color: colors.textMuted }]}>
+                      Mật khẩu mới (tối thiểu 6 ký tự)
+                    </Text>
+                    <View style={[styles.inputRow, inputRowThemeStyle]}>
+                      <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
+                      <TextInput
+                        style={[styles.input, { color: colors.text }]}
+                        placeholder="••••••"
+                        placeholderTextColor={colors.textLight}
+                        secureTextEntry
+                        value={newPassword}
+                        onChangeText={setNewPassword}
+                      />
                     </View>
+                  </View>
 
-                    <Pressable
-                      style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                      onPress={handleResetPassword}
-                      disabled={forgotLoading}
-                    >
-                      {forgotLoading ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.primaryBtnText}>Đặt lại mật khẩu</Text>
-                      )}
-                    </Pressable>
-                  </>
-                ) : null}
-              </View>
+                  <View style={styles.field}>
+                    <Text style={[styles.label, { color: colors.textMuted }]}>
+                      Xác nhận mật khẩu mới
+                    </Text>
+                    <View style={[styles.inputRow, inputRowThemeStyle]}>
+                      <Ionicons
+                        name="shield-checkmark-outline"
+                        size={18}
+                        color={colors.textMuted}
+                      />
+                      <TextInput
+                        style={[styles.input, { color: colors.text }]}
+                        placeholder="••••••"
+                        placeholderTextColor={colors.textLight}
+                        secureTextEntry
+                        value={confirmPassword}
+                        onChangeText={setConfirmPassword}
+                      />
+                    </View>
+                  </View>
+
+                  <LucianButton
+                    label={forgotLoading ? 'Đang cập nhật...' : 'Đặt lại mật khẩu'}
+                    variant="primary"
+                    disabled={forgotLoading}
+                    shimmer={false}
+                    onPress={handleResetPassword}
+                  />
+                </>
+              ) : null}
+            </View>
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
-    </View >
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1 },
   safeArea: { flex: 1, backgroundColor: 'transparent' },
-  scroll: { flexGrow: 1, justifyContent: 'center', padding: 20, gap: 16 },
-  brandWrap: { alignItems: 'center', gap: 2 },
+  scroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 24,
+    gap: 14,
+  },
+  topUtilityRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  brandWrap: {
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -6,
+  },
   orbitStage: {
     width: 310,
-    height: 204,
+    height: 174,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
   orbitHalo: {
     position: 'absolute',
-    left: 59,
-    top: -11,
-    width: 192,
-    height: 192,
+    left: 63,
+    top: -9,
+    width: 184,
+    height: 184,
   },
   orbitSticker: {
     position: 'absolute',
     zIndex: 2,
   },
-  logoWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   catHeroStage: {
     width: HERO_CAT_SIZE,
     height: HERO_CAT_SIZE,
+    marginTop: 4,
     position: 'relative',
   },
   catHeroImg: {
@@ -990,55 +1092,54 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
   },
-  wordmarkImg: {
-    width: 156,
-    height: 36,
-    marginTop: -2,
+  wordmarkText: {
+    fontSize: 30,
+    fontWeight: '900',
+    letterSpacing: -0.9,
+    marginTop: -4,
   },
-  brandSub: { fontSize: 13, color: Theme.ink900, fontWeight: '700', textAlign: 'center' },
+  taglinePill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+  },
+  taglineText: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.15,
+  },
   card: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
     borderRadius: 28,
-    borderWidth: 2,
-    borderColor: 'rgba(255, 255, 255, 0.85)',
+    borderWidth: 1,
     padding: 20,
     gap: 14,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  modeSwitch: {
-    flexDirection: 'row',
-    backgroundColor: Theme.background,
-    borderRadius: 12,
-    padding: 4,
+  cardTopHighlight: {
+    position: 'absolute',
+    top: 0,
+    left: 20,
+    right: 20,
+    height: 1,
   },
-  modeTab: { flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center' },
-  modeTabActive: { backgroundColor: Theme.card },
-  modeText: { fontSize: 13, fontWeight: '600', color: Theme.textMuted },
-  modeTextActive: { color: Theme.text, fontWeight: '700' },
   field: { gap: 6 },
-  label: { fontSize: 12, fontWeight: '600', color: Theme.textMuted },
+  label: { fontSize: 12, fontWeight: '700' },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: Theme.border,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: 12,
-    backgroundColor: Theme.background,
-    height: 46,
+    height: 48,
   },
-  input: { flex: 1, fontSize: 14, color: Theme.text },
+  input: { flex: 1, fontSize: 14, fontWeight: '600' },
   authFeedbackBox: {
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    backgroundColor: Theme.champagne100,
-  },
-  authFeedbackErr: {
-    backgroundColor: '#FEE2E2',
-  },
-  authFeedbackOk: {
-    backgroundColor: Theme.primaryLight,
   },
   authFeedbackRow: {
     flexDirection: 'row',
@@ -1050,51 +1151,35 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 12,
     fontWeight: '700',
-    color: Theme.champagne600,
   },
-  primaryBtn: {
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 4,
-    borderBottomColor: Theme.primaryDark,
-    height: 52,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: Theme.border },
-  dividerText: { fontSize: 12, color: Theme.textMuted },
+  dividerLine: { flex: 1, height: 1 },
+  dividerText: { fontSize: 12, fontWeight: '600' },
   googleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 46,
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: Theme.border,
-    backgroundColor: Theme.card,
+    height: 48,
+    borderRadius: 16,
+    borderWidth: 1,
   },
-  googleBtnText: { color: Theme.text, fontSize: 14, fontWeight: '700' },
+  googleBtnText: { fontSize: 14, fontWeight: '700' },
   forgotLinkRow: {
     alignItems: 'flex-end',
     marginTop: 2,
   },
   forgotLinkBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 8,
   },
   forgotLinkText: {
     fontSize: 13,
     fontWeight: '700',
-    color: Theme.primaryDark,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
   },
   modalScroll: {
     flexGrow: 1,
@@ -1102,8 +1187,8 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalCard: {
-    backgroundColor: '#FFFFFF',
     borderRadius: 26,
+    borderWidth: 1,
     padding: 20,
     gap: 14,
   },
@@ -1122,25 +1207,21 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: Theme.text,
   },
   modalSub: {
     fontSize: 12,
     fontWeight: '600',
-    color: Theme.textMuted,
     marginTop: 1,
   },
   modalFeedbackText: {
     fontSize: 12.5,
     fontWeight: '700',
     lineHeight: 18,
-    color: Theme.champagne600,
   },
   modalCloseBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: Theme.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1152,14 +1233,11 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 12,
-    backgroundColor: Theme.primaryLight,
     borderWidth: 1,
-    borderColor: '#6EE7B7',
   },
   devOtpText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: Theme.primaryDark,
   },
   otpLabelRow: {
     flexDirection: 'row',
@@ -1169,22 +1247,15 @@ const styles = StyleSheet.create({
   resendText: {
     fontSize: 12,
     fontWeight: '800',
-    color: Theme.primaryDark,
-  },
-  resendDisabled: {
-    color: Theme.textMuted,
   },
   otpInput: {
     borderWidth: 2,
-    borderColor: Theme.primary,
     borderRadius: 16,
-    backgroundColor: '#F4FBF8',
     height: 54,
     textAlign: 'center',
     fontSize: 24,
     fontWeight: '900',
     letterSpacing: 10,
-    color: Theme.text,
   },
   backLinkBtn: {
     alignItems: 'center',
@@ -1193,7 +1264,6 @@ const styles = StyleSheet.create({
   backLinkText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: Theme.textMuted,
   },
   pressed: { opacity: 0.85 },
 });

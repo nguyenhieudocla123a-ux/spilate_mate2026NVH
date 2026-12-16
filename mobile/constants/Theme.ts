@@ -1,54 +1,164 @@
 import { Platform } from 'react-native';
 
-export const Theme = {
-  // Gen-Z Mint-to-Violet Wave Palette (Matches Nano Banana 3 Mockup)
-  background: '#E3FBF3',     // Soft Mint-Ice Canvas
-  cream: '#D2F5E8',
-  card: 'rgba(255, 255, 255, 0.94)',
-  cardDark: '#7C3AED',       // Vibrant Pop Violet for Hero Cards
-  ink900: '#1E1B4B',
-  ink700: '#312E81',
-  text: '#1E1B4B',
-  textMuted: '#475569',
-  textLight: '#64748B',
-  primary: '#00C896',        // Fresh Pop Mint
+export type ThemeMode = 'light' | 'dark';
+
+export interface AppTheme {
+  mode: ThemeMode;
+  background: string;
+  cream: string;
+  card: string;
+  cardSolid: string;
+  cardDark: string;
+  ink900: string;
+  ink700: string;
+  text: string;
+  textMuted: string;
+  textLight: string;
+  primary: string;
+  primaryMid: string;
+  primaryDark: string;
+  primaryLight: string;
+  primaryBorder: string;
+  champagne100: string;
+  champagne300: string;
+  champagne500: string;
+  champagne600: string;
+  trustBlue: string;
+  teal: string;
+  border: string;
+  surfaceSubtle: string;
+  tabBarBg: string;
+  modalBg: string;
+  backdropScrim: string;
+  headerBg: string;
+  success: string;
+  error: string;
+  warning: string;
+}
+
+export const LIGHT_THEME: AppTheme = {
+  mode: 'light',
+  // Option A — Mint-Lavender Silk Mesh + Crisp White Glass Cards
+  background: '#E7F9F2',
+  cream: '#EEF2F7',
+  card: '#FFFFFF',
+  cardSolid: '#FFFFFF',
+  cardDark: '#7C3AED',
+  ink900: '#191F28',
+  ink700: '#333D4B',
+  text: '#191F28',
+  textMuted: '#5B6472',
+  textLight: '#8590A0',
+  primary: '#00C896',
   primaryMid: '#34D399',
   primaryDark: '#00A87E',
-  primaryLight: '#D4F7EB',
-  primaryBorder: '#99E6CC',
-  champagne100: '#EAE5FC',   // Soft Lavender Pill
-  champagne300: '#FDE047',   // Sunny Yellow Highlight
-  champagne500: '#FF9500',   // Pop Tangerine
-  champagne600: '#7C3AED',   // Pop Violet Icon
-  trustBlue: '#00B4D8',
+  primaryLight: 'rgba(0, 200, 150, 0.14)',
+  primaryBorder: 'rgba(0, 168, 126, 0.25)',
+  champagne100: 'rgba(124, 58, 237, 0.11)',
+  champagne300: '#FDE68A',
+  champagne500: '#F59E0B',
+  champagne600: '#7C3AED',
+  trustBlue: '#0EA5E9',
   teal: '#00C896',
-  border: '#CBEAD9',
+  border: 'rgba(124, 58, 237, 0.09)',
+  surfaceSubtle: '#F3F6FA',
+  tabBarBg: '#FFFFFF',
+  modalBg: '#FFFFFF',
+  backdropScrim: 'rgba(15, 23, 42, 0.45)',
+  headerBg: '#E2F8F0',
   success: '#00A87E',
   error: '#EF4444',
-  warning: '#FFB800',
+  warning: '#F59E0B',
 };
 
+export const DARK_THEME: AppTheme = {
+  mode: 'dark',
+  // Deep Satin Twilight Midnight (#10101F) + Frosted Glass Cards (#1A1B2E)
+  background: '#10101F',
+  cream: '#161728',
+  card: '#1A1B2E',
+  cardSolid: '#1F2035',
+  cardDark: '#7C3AED',
+  ink900: '#F8FAFC',
+  ink700: '#E2E8F0',
+  text: '#F8FAFC',
+  textMuted: '#9BA6BE',
+  textLight: '#6E7891',
+  primary: '#2DD4BF',
+  primaryMid: '#5EEAD4',
+  primaryDark: '#2DD4BF',
+  primaryLight: 'rgba(45, 212, 191, 0.15)',
+  primaryBorder: 'rgba(45, 212, 191, 0.28)',
+  champagne100: 'rgba(139, 92, 246, 0.18)',
+  champagne300: '#FDE68A',
+  champagne500: '#FBBF24',
+  champagne600: '#C4B5FD',
+  trustBlue: '#38BDF8',
+  teal: '#2DD4BF',
+  border: 'rgba(255, 255, 255, 0.10)',
+  surfaceSubtle: 'rgba(255, 255, 255, 0.06)',
+  tabBarBg: '#18192B',
+  modalBg: '#1A1B2E',
+  backdropScrim: 'rgba(5, 4, 14, 0.80)',
+  headerBg: 'transparent',
+  success: '#2DD4BF',
+  error: '#FB7185',
+  warning: '#FBBF24',
+};
+
+// Backwards-compatible default export for static fallbacks
+export const Theme = LIGHT_THEME;
+
 export const LUXE_SLICE_COLORS = [
-  '#00C896', // Pop Mint
-  '#7C3AED', // Pop Violet
-  '#FF5A5F', // Pop Coral
-  '#FFB800', // Sunny Yellow
-  '#00B4D8', // Sky Cyan
-  '#FF6B9D', // Bubblegum Pink
+  '#15C39A', // Signature Mint
+  '#7C3AED', // Signature Violet
+  '#14B8A6', // Deep Mint Teal
+  '#6D28D9', // Royal Violet
+  '#0EA5E9', // Crisp Sky Teal
+  '#8B5CF6', // Soft Electric Violet
 ];
 
-export const cardShadow = Platform.select({
-  ios: {
-    shadowColor: '#1E1B4B',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-  },
-  android: {
-    elevation: 3,
-  },
-  default: {},
-});
+export const DARK_SLICE_COLORS = [
+  '#18C49E', // Option C Mint Teal
+  '#7C3AED', // Option C Electric Violet
+  '#14B8A6', // Deep Teal
+  '#6D28D9', // Royal Violet
+  '#2DD4BF', // Bright Mint
+  '#8B5CF6', // Luminous Violet
+];
+
+export function getCardShadow(mode: ThemeMode = 'light') {
+  if (mode === 'dark') {
+    return Platform.select({
+      ios: {
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.34,
+        shadowRadius: 16,
+      },
+      android: {
+        // Avoid Android elevation on translucent dark glass cards (prevents inner shadow box artifact)
+        elevation: 0,
+      },
+      default: {},
+    });
+  }
+  return Platform.select({
+    ios: {
+      shadowColor: '#1E1B4B',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.07,
+      shadowRadius: 14,
+    },
+    android: {
+      elevation: 2,
+      shadowColor: '#1E1B4B',
+    },
+    default: {},
+  });
+}
+
+export const cardShadow = getCardShadow('light');
 
 export function formatVnd(amount: number): string {
   const rounded = Math.round(amount);

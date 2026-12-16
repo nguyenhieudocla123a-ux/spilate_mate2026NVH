@@ -10,16 +10,19 @@ import {
 } from 'react-native';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
 import { playSfx } from '@/services/sound';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useAuth } from '@/context/AuthContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { api } from '@/services/api';
 import { DEMO_GROUP_EVENTS, GroupEventItem, SPLIT_TYPE_LABELS } from '@/constants/DemoEvents';
-import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
+import { formatVnd, Theme } from '@/constants/Theme';
 
 interface LightboxPhoto {
   uri: string;
@@ -27,8 +30,10 @@ interface LightboxPhoto {
 }
 
 export default function EventDetailScreen() {
+  const router = useRouter();
   const { eventId, groupId } = useLocalSearchParams<{ eventId: string; groupId?: string }>();
   const { token } = useAuth();
+  const { colors, sliceColors, shadowStyle, isDark } = useAppTheme();
 
   const initialEvent =
     DEMO_GROUP_EVENTS.find((e) => e.id === eventId) || DEMO_GROUP_EVENTS[0];
@@ -113,30 +118,64 @@ export default function EventDetailScreen() {
   ];
 
   return (
-    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen
-        options={{
-          title: 'Chi tiết cuộc vui',
-          headerStyle: { backgroundColor: Theme.background },
-          headerShadowVisible: false,
-          headerTitleStyle: { fontWeight: '900', color: Theme.text },
-        }}
-      />
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <MintVioletBackdrop subtle />
+      <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
+      <Stack.Screen options={{ headerShown: false }} />
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+            <Pressable
+              onPress={() => router.back()}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name="chevron-back" size={18} color={colors.text} />
+            </Pressable>
+            <Text style={{ fontSize: 20, fontWeight: '900', color: colors.text, flex: 1 }} numberOfLines={1}>
+              Chi tiết cuộc vui
+            </Text>
+          </View>
+          <ThemeToggleButton size={36} />
+        </View>
+
         {/* ZONE 1: Event Hero Card */}
-        <Animated.View entering={FadeInDown.duration(280).springify()} style={[styles.heroCard, cardShadow]}>
-          <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
-            <Defs>
-              <LinearGradient id="evGrad" x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0%" stopColor="#7C3AED" />
-                <Stop offset="60%" stopColor="#5B21B6" />
-                <Stop offset="100%" stopColor="#00A87E" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" rx={26} fill="url(#evGrad)" />
-            <Circle cx="88%" cy="18%" r="55" fill="#FFFFFF" fillOpacity="0.1" />
-          </Svg>
+        <Animated.View
+          entering={FadeInDown.duration(280).springify()}
+          style={[
+            styles.heroCard,
+            shadowStyle,
+            isDark && { borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+          ]}
+        >
+          {isDark ? (
+            <Image
+              source={require('@/assets/images/twilight-hero-v5.png')}
+              style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}
+              resizeMode="cover"
+            />
+          ) : (
+            <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="evGrad" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0%" stopColor="#7C3AED" />
+                  <Stop offset="60%" stopColor="#5B21B6" />
+                  <Stop offset="100%" stopColor="#00A87E" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" rx={24} fill="url(#evGrad)" />
+              <Circle cx="88%" cy="18%" r="55" fill="#FFFFFF" fillOpacity="0.1" />
+            </Svg>
+          )}
 
           <View style={styles.heroInner}>
             <View style={styles.heroTopRow}>
@@ -177,18 +216,21 @@ export default function EventDetailScreen() {
           </View>
         </Animated.View>
 
-        {/* ZONE 2: Photos & Receipt Bento Grid (Zero Horizontal Overflow) */}
-        <Animated.View entering={FadeInDown.delay(70).duration(280).springify()} style={[styles.sectionCard, cardShadow]}>
+        {/* ZONE 2: Photos & Receipt Bento Grid */}
+        <Animated.View
+          entering={FadeInDown.delay(70).duration(280).springify()}
+          style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+        >
           <View style={styles.sectionHeader}>
             <View style={styles.sectionTitleRow}>
-              <Ionicons name="images" size={18} color={Theme.champagne600} />
-              <Text style={styles.sectionTitle} numberOfLines={1}>
+              <Ionicons name="images" size={18} color={colors.champagne600} />
+              <Text style={[styles.sectionTitle, { color: colors.text }]} numberOfLines={1}>
                 Ảnh & Hóa đơn ({galleryItems.length})
               </Text>
             </View>
             <Pressable
               hitSlop={8}
-              style={({ pressed }) => [styles.addPhotoPill, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.addPhotoPill, { backgroundColor: colors.cardDark }, pressed && styles.pressed]}
               onPress={() => setShowAddPhotoSheet(true)}
             >
               <Ionicons name="camera" size={14} color="#FFFFFF" />
@@ -202,7 +244,11 @@ export default function EventDetailScreen() {
               return (
                 <View key={`${ph.uri}-${idx}`} style={styles.photoGridCol}>
                   <Pressable
-                    style={({ pressed }) => [styles.photoCard, pressed && styles.pressed]}
+                    style={({ pressed }) => [
+                      styles.photoCard,
+                      { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                      pressed && styles.pressed,
+                    ]}
                     onPress={() => setViewerPhoto(ph)}
                   >
                     <Image source={{ uri: ph.uri }} style={styles.photoImg} />
@@ -235,11 +281,15 @@ export default function EventDetailScreen() {
             {/* Inline Quick Add Tile in Grid */}
             <View style={styles.photoGridCol}>
               <Pressable
-                style={({ pressed }) => [styles.addTile, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.addTile,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                  pressed && styles.pressed,
+                ]}
                 onPress={() => setShowAddPhotoSheet(true)}
               >
-                <Ionicons name="add-circle" size={30} color={Theme.champagne600} />
-                <Text style={styles.addTileText} numberOfLines={1}>
+                <Ionicons name="add-circle" size={30} color={colors.champagne600} />
+                <Text style={[styles.addTileText, { color: colors.champagne600 }]} numberOfLines={1}>
                   Thêm ảnh
                 </Text>
               </Pressable>
@@ -247,36 +297,43 @@ export default function EventDetailScreen() {
           </View>
         </Animated.View>
 
-        {/* ZONE 3: Itemized Menu Breakdown (if available) */}
+        {/* ZONE 3: Itemized Menu Breakdown */}
         {event.items && event.items.length > 0 ? (
-          <Animated.View entering={FadeInDown.delay(120).duration(280).springify()} style={[styles.sectionCard, cardShadow]}>
+          <Animated.View
+            entering={FadeInDown.delay(120).duration(280).springify()}
+            style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
             <View style={styles.sectionTitleRow}>
-              <Ionicons name="fast-food" size={18} color={Theme.champagne500} />
-              <Text style={styles.sectionTitle}>Thực đơn đã gọi ({event.items.length} món)</Text>
+              <Ionicons name="fast-food" size={18} color={colors.champagne500} />
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                Thực đơn đã gọi ({event.items.length} món)
+              </Text>
             </View>
 
             <View style={styles.dishList}>
               {event.items.map((dish, idx) => (
-                <View key={idx} style={[styles.dishRow, idx > 0 && styles.dishBorder]}>
+                <View key={idx} style={[styles.dishRow, idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}>
                   <View style={styles.dishTop}>
-                    <Text style={styles.dishName}>
+                    <Text style={[styles.dishName, { color: colors.text }]}>
                       {dish.qty}× {dish.name}
                     </Text>
-                    <Text style={[styles.dishPrice, styles.tabular]}>{formatVnd(dish.price)}</Text>
+                    <Text style={[styles.dishPrice, styles.tabular, { color: colors.primaryDark }]}>
+                      {formatVnd(dish.price)}
+                    </Text>
                   </View>
                   <View style={styles.eatenChips}>
                     {dish.eatenBy.map((person) => (
-                      <View key={person} style={styles.eatenPill}>
-                        <Text style={styles.eatenPillText}>{person}</Text>
+                      <View key={person} style={[styles.eatenPill, { backgroundColor: colors.primaryLight }]}>
+                        <Text style={[styles.eatenPillText, { color: colors.primaryDark }]}>{person}</Text>
                       </View>
                     ))}
                   </View>
                 </View>
               ))}
               {event.extraAmount ? (
-                <View style={[styles.dishRow, styles.dishBorder, styles.rowBetween]}>
-                  <Text style={styles.extraLabel}>VAT + Phí phục vụ (chia theo tỷ lệ)</Text>
-                  <Text style={[styles.extraValue, styles.tabular]}>
+                <View style={[styles.dishRow, { borderTopWidth: 1, borderTopColor: colors.border }, styles.rowBetween]}>
+                  <Text style={[styles.extraLabel, { color: colors.textMuted }]}>VAT + Phí phục vụ (chia theo tỷ lệ)</Text>
+                  <Text style={[styles.extraValue, styles.tabular, { color: colors.champagne500 }]}>
                     +{formatVnd(event.extraAmount)}
                   </Text>
                 </View>
@@ -286,31 +343,34 @@ export default function EventDetailScreen() {
         ) : null}
 
         {/* ZONE 4: Member Split Breakdown */}
-        <Animated.View entering={FadeInDown.delay(160).duration(280).springify()} style={[styles.sectionCard, cardShadow]}>
+        <Animated.View
+          entering={FadeInDown.delay(160).duration(280).springify()}
+          style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+        >
           <View style={styles.sectionTitleRow}>
-            <Ionicons name="pie-chart" size={18} color={Theme.primaryDark} />
-            <Text style={styles.sectionTitle}>Chi tiết chia tiền từng người</Text>
+            <Ionicons name="pie-chart" size={18} color={colors.primaryDark} />
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Chi tiết chia tiền từng người</Text>
           </View>
 
           <View style={styles.splitList}>
             {event.splits.map((sp, idx) => {
-              const avatarColor = LUXE_SLICE_COLORS[idx % LUXE_SLICE_COLORS.length];
+              const avatarColor = sliceColors[idx % sliceColors.length];
               return (
-                <View key={sp.memberName} style={styles.splitRow}>
+                <View key={sp.memberName} style={[styles.splitRow, { backgroundColor: colors.surfaceSubtle }]}>
                   <View style={styles.splitLeft}>
                     <View style={[styles.memberAvatar, { backgroundColor: avatarColor }]}>
                       <Text style={styles.memberAvatarText}>{sp.memberName[0]}</Text>
                     </View>
                     <View style={styles.memberInfoWrap}>
-                      <Text style={styles.memberName} numberOfLines={1}>
+                      <Text style={[styles.memberName, { color: colors.text }]} numberOfLines={1}>
                         {sp.memberName}
                       </Text>
                       {sp.isPayer ? (
-                        <Text style={styles.payerTag} numberOfLines={1}>
+                        <Text style={[styles.payerTag, { color: colors.primaryDark }]} numberOfLines={1}>
                           Đã ứng {formatVnd(event.totalAmount)}
                         </Text>
                       ) : (
-                        <Text style={styles.participantTag} numberOfLines={1}>
+                        <Text style={[styles.participantTag, { color: colors.textMuted }]} numberOfLines={1}>
                           Thành viên tham gia
                         </Text>
                       )}
@@ -320,7 +380,7 @@ export default function EventDetailScreen() {
                     style={[
                       styles.splitAmt,
                       styles.tabular,
-                      sp.amount === 0 && { color: Theme.textLight },
+                      { color: sp.amount === 0 ? colors.textLight : colors.text },
                     ]}
                   >
                     {sp.amount === 0 ? 'Miễn phí 0 đ' : formatVnd(sp.amount)}
@@ -361,30 +421,47 @@ export default function EventDetailScreen() {
 
       {/* Add Photo Action Sheet Modal */}
       <Modal visible={showAddPhotoSheet} transparent animationType="fade">
-        <Pressable style={styles.sheetBackdrop} onPress={() => setShowAddPhotoSheet(false)}>
-          <Animated.View entering={ZoomIn.springify()} style={[styles.sheetCard, cardShadow]}>
-            <Text style={styles.sheetTitle}>Thêm ảnh vào cuộc vui</Text>
-            <Pressable style={styles.sheetBtn} onPress={() => pickPhoto(true, false)}>
-              <Ionicons name="camera" size={20} color={Theme.champagne600} />
-              <Text style={styles.sheetBtnText}>Chụp ảnh kỷ niệm nhóm</Text>
+        <Pressable
+          style={[styles.sheetBackdrop, { backgroundColor: colors.backdropScrim }]}
+          onPress={() => setShowAddPhotoSheet(false)}
+        >
+          <Animated.View
+            entering={ZoomIn.springify()}
+            style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+          >
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>Thêm ảnh vào cuộc vui</Text>
+            <Pressable
+              style={[styles.sheetBtn, { backgroundColor: colors.surfaceSubtle }]}
+              onPress={() => pickPhoto(true, false)}
+            >
+              <Ionicons name="camera" size={20} color={colors.champagne600} />
+              <Text style={[styles.sheetBtnText, { color: colors.text }]}>Chụp ảnh kỷ niệm nhóm</Text>
             </Pressable>
-            <Pressable style={styles.sheetBtn} onPress={() => pickPhoto(false, false)}>
-              <Ionicons name="images" size={20} color={Theme.primaryDark} />
-              <Text style={styles.sheetBtnText}>Chọn ảnh kỷ niệm từ Thư viện</Text>
+            <Pressable
+              style={[styles.sheetBtn, { backgroundColor: colors.surfaceSubtle }]}
+              onPress={() => pickPhoto(false, false)}
+            >
+              <Ionicons name="images" size={20} color={colors.primaryDark} />
+              <Text style={[styles.sheetBtnText, { color: colors.text }]}>Chọn ảnh kỷ niệm từ Thư viện</Text>
             </Pressable>
-            <Pressable style={styles.sheetBtn} onPress={() => pickPhoto(true, true)}>
-              <Ionicons name="receipt" size={20} color={Theme.champagne500} />
-              <Text style={styles.sheetBtnText}>Chụp / Cập nhật ảnh Hóa đơn gốc</Text>
+            <Pressable
+              style={[styles.sheetBtn, { backgroundColor: colors.surfaceSubtle }]}
+              onPress={() => pickPhoto(true, true)}
+            >
+              <Ionicons name="receipt" size={20} color={colors.champagne500} />
+              <Text style={[styles.sheetBtnText, { color: colors.text }]}>Chụp / Cập nhật ảnh Hóa đơn gốc</Text>
             </Pressable>
           </Animated.View>
         </Pressable>
       </Modal>
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.background },
+  root: { flex: 1 },
+  container: { flex: 1, backgroundColor: 'transparent' },
   content: { padding: 16, gap: 14, paddingBottom: 36 },
   heroCard: { borderRadius: 26, overflow: 'hidden' },
   heroInner: { padding: 18, gap: 10 },
@@ -417,10 +494,8 @@ const styles = StyleSheet.create({
   sectionCard: {
     width: '100%',
     maxWidth: '100%',
-    backgroundColor: Theme.card,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 22,
+    borderWidth: 1,
     padding: 16,
     gap: 12,
     overflow: 'hidden',
@@ -454,9 +529,7 @@ const styles = StyleSheet.create({
     height: 136,
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
   },
   photoImg: { width: '100%', height: '100%' },
   photoBadge: {
@@ -477,10 +550,8 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 136,
     borderRadius: 16,
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: Theme.border,
-    backgroundColor: Theme.background,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
@@ -565,8 +636,8 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 420,
     alignSelf: 'center',
-    backgroundColor: Theme.card,
     borderRadius: 24,
+    borderWidth: 1,
     padding: 18,
     gap: 10,
     overflow: 'hidden',

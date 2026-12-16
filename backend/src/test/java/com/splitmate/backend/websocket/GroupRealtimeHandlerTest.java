@@ -74,12 +74,21 @@ class GroupRealtimeHandlerTest {
         // Wheel spin from Alice -> echoed to Bob (excluding sender Alice), not Charlie
         int aliceBefore = alice.sentPayloads.size();
         handler.handleTextMessage(alice, new TextMessage(
-                "{\"type\":\"WHEEL_SPIN_START\",\"groupId\":\"" + groupA + "\",\"spinnerName\":\"An\",\"winnerName\":\"Bình\",\"weights\":{\"An\":2,\"Bình\":1},\"stopAngleDeg\":215.5}"
+                "{\"type\":\"WHEEL_SPIN_START\",\"groupId\":\"" + groupA + "\",\"spinnerName\":\"An\",\"winnerName\":\"Bình\",\"weights\":{\"An\":2,\"Bình\":1},\"stopAngleDeg\":215.5,\"durationMs\":1900}"
         ));
         assertEquals(aliceBefore, alice.sentPayloads.size());
         assertTrue(bob.sentPayloads.stream().anyMatch(p ->
-                p.contains("WHEEL_SPIN_START") && p.contains("215.5") && p.contains("weights") && p.contains("Bình")));
+                p.contains("WHEEL_SPIN_START") && p.contains("215.5") && p.contains("1900") && p.contains("weights") && p.contains("Bình")));
         assertFalse(charlie.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_SPIN_START")));
+
+        // Late viewer Dave joins via WHEEL_JOIN mid-spin -> receives active WHEEL_SPIN_START with elapsedMs
+        FakeSession dave = new FakeSession("s4", null);
+        handler.afterConnectionEstablished(dave);
+        handler.handleTextMessage(dave, new TextMessage(
+                "{\"type\":\"WHEEL_JOIN\",\"groupId\":\"" + groupA + "\",\"userId\":\"u4\",\"userName\":\"Dũng\"}"
+        ));
+        assertTrue(dave.sentPayloads.stream().anyMatch(p ->
+                p.contains("WHEEL_SPIN_START") && p.contains("elapsedMs") && p.contains("1900") && p.contains("Bình")));
 
         // Wheel invite & viewer tracking
         handler.handleTextMessage(alice, new TextMessage(
@@ -97,5 +106,12 @@ class GroupRealtimeHandlerTest {
         ));
         String lastAlice = alice.sentPayloads.get(alice.sentPayloads.size() - 1);
         assertTrue(lastAlice.contains("WHEEL_VIEWERS_UPDATED") && !lastAlice.contains("Bình"));
+
+        // Wheel reaction from Alice -> echoed to Bob, not Charlie
+        handler.handleTextMessage(alice, new TextMessage(
+                "{\"type\":\"WHEEL_REACTION\",\"groupId\":\"" + groupA + "\",\"actorName\":\"An\",\"emoji\":\"🔥\",\"message\":\"Thả 🔥 cổ vũ!\"}"
+        ));
+        assertTrue(bob.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_REACTION") && p.contains("🔥")));
+        assertFalse(charlie.sentPayloads.stream().anyMatch(p -> p.contains("WHEEL_REACTION")));
     }
 }

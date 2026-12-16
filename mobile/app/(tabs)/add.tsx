@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,8 +10,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { LucianButton, LucianSegmentedControl } from '@/components/LucianComponents';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { NotificationBellButton } from '@/components/NotificationBellButton';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { MascotMood } from '@/components/SplitMateMascot';
 import { MascotModal } from '@/components/MascotModal';
 import { playSfx } from '@/services/sound';
@@ -21,8 +25,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/services/api';
-import { cardShadow, formatVnd, LUXE_SLICE_COLORS, Theme } from '@/constants/Theme';
+import { useAppTheme } from '@/context/ThemeContext';
+import { api, GroupMemberDto } from '@/services/api';
+import { formatVnd, Theme } from '@/constants/Theme';
 
 type SplitMode = 'EQUAL' | 'PERCENT' | 'SHARE' | 'ITEMIZED';
 
@@ -37,9 +42,10 @@ interface GroupOption {
   id: string;
   name: string;
   members: string[];
+  memberDtos?: GroupMemberDto[];
 }
 
-const GROUPS: GroupOption[] = [
+const DEMO_GROUPS: GroupOption[] = [
   { id: 'demo-dalat', name: 'Đà Lạt 2026', members: ['An', 'Bình', 'Cường', 'Dũng'] },
   {
     id: 'demo-nhau',
@@ -54,9 +60,88 @@ const GROUPS: GroupOption[] = [
   },
 ];
 
-function memberColor(name: string, allMembers: string[]): string {
+function parsePct(raw?: string): number {
+  const num = parseFloat((raw || '0').replace(',', '.'));
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.min(100, Math.round(num * 100) / 100);
+}
+
+function formatPct(num: number): string {
+  const rounded = Math.round(num * 100) / 100;
+  return String(rounded);
+}
+
+function sanitizePercentInput(raw: string): string {
+  const cleaned = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  let formatted = parts[0] || '';
+  if (parts.length > 1) {
+    formatted += '.' + parts.slice(1).join('').slice(0, 2);
+  }
+  const num = parseFloat(formatted);
+  if (Number.isFinite(num) && num > 100) return '100';
+  return formatted;
+}
+
+/**
+ * Splits 100% cleanly so `winner` bears `winnerPct` and the remaining `(100 - winnerPct)%`
+ * is divided evenly across active peers (or all non-winner members) summing to EXACTLY 100%.
+ */
+function buildWheelPercents(
+  allMembers: string[],
+  activeMembers: string[],
+  winnerName: string,
+  winnerPct: number
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (allMembers.length === 0) return result;
+
+  if (allMembers.length === 1) {
+    result[allMembers[0]] = '100';
+    return result;
+  }
+
+  const clampedWinner = Math.max(0, Math.min(100, Math.round(winnerPct * 100) / 100));
+  const winnerMatched =
+    allMembers.find((m) => m.trim().toLowerCase() === winnerName.trim().toLowerCase()) ||
+    allMembers[0];
+
+  const activeOthers = activeMembers.filter((m) => allMembers.includes(m) && m !== winnerMatched);
+  const peers = activeOthers.length > 0 ? activeOthers : allMembers.filter((m) => m !== winnerMatched);
+
+  allMembers.forEach((m) => {
+    result[m] = '0';
+  });
+  result[winnerMatched] = formatPct(clampedWinner);
+
+  if (peers.length > 0) {
+    const remCents = Math.max(0, 10000 - Math.round(clampedWinner * 100));
+    const baseCents = Math.floor(remCents / peers.length);
+    const leftover = remCents - baseCents * peers.length;
+    peers.forEach((p, idx) => {
+      const cents = baseCents + (idx < leftover ? 1 : 0);
+      result[p] = formatPct(cents / 100);
+    });
+  }
+
+  return result;
+}
+
+function buildEqualPercentsMap(members: string[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (members.length === 0) return result;
+  const baseCents = Math.floor(10000 / members.length);
+  const leftover = 10000 - baseCents * members.length;
+  members.forEach((m, idx) => {
+    const cents = baseCents + (idx < leftover ? 1 : 0);
+    result[m] = formatPct(cents / 100);
+  });
+  return result;
+}
+
+function memberColor(name: string, allMembers: string[], palette: string[]): string {
   const idx = Math.max(0, allMembers.indexOf(name));
-  return LUXE_SLICE_COLORS[idx % LUXE_SLICE_COLORS.length];
+  return palette[idx % palette.length];
 }
 
 function summarizeMembers(selected: string[], allMembers: string[]): string {
@@ -67,18 +152,29 @@ function summarizeMembers(selected: string[], allMembers: string[]): string {
 }
 
 export default function AddExpenseScreen() {
-  const { token } = useAuth();
-  const [selectedGroupId, setSelectedGroupId] = useState(GROUPS[0].id);
-  const selectedGroup = GROUPS.find((g) => g.id === selectedGroupId) || GROUPS[0];
+  const { token, user } = useAuth();
+  const params = useLocalSearchParams<{
+    wheelGroupId?: string;
+    wheelGroupName?: string;
+    wheelMembersJson?: string;
+    wheelActiveMembersJson?: string;
+    wheelWinner?: string;
+    wheelWinnerPercent?: string;
+    wheelTs?: string;
+  }>();
+  const { colors, sliceColors, shadowStyle, isDark } = useAppTheme();
+  const [groupList, setGroupList] = useState<GroupOption[]>(DEMO_GROUPS);
+  const [selectedGroupId, setSelectedGroupId] = useState(DEMO_GROUPS[0].id);
+  const selectedGroup = groupList.find((g) => g.id === selectedGroupId) || groupList[0];
   const groupMembers = selectedGroup.members;
 
-  const [paidBy, setPaidBy] = useState('An');
+  const [paidBy, setPaidBy] = useState(DEMO_GROUPS[0].members[0]);
   const [title, setTitle] = useState('Lẩu gà lá é');
   const [totalInput, setTotalInput] = useState('550000');
   const [extraNetInput, setExtraNetInput] = useState('50000');
   const [mode, setMode] = useState<SplitMode>('ITEMIZED');
 
-  const [equalMembers, setEqualMembers] = useState<string[]>(GROUPS[0].members);
+  const [equalMembers, setEqualMembers] = useState<string[]>(DEMO_GROUPS[0].members);
   const [percents, setPercents] = useState<Record<string, string>>({
     An: '25',
     Bình: '25',
@@ -91,6 +187,16 @@ export default function AddExpenseScreen() {
     Cường: 1,
     Dũng: 1,
   });
+  const [wheelPreset, setWheelPreset] = useState<{
+    groupId: string;
+    groupName: string;
+    members: string[];
+    activeMembers: string[];
+    winner: string;
+    winnerPct: number;
+  } | null>(null);
+  const lastWheelTsRef = useRef<string | undefined>(undefined);
+  const [savingExpense, setSavingExpense] = useState(false);
 
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
@@ -123,6 +229,153 @@ export default function AddExpenseScreen() {
     { id: '3', name: 'Đĩa rau + nước', price: 50000, members: ['Cường', 'Dũng'] },
   ]);
 
+  const loadGroups = useCallback(() => {
+    if (!token) return;
+    api
+      .listGroups(token)
+      .then(async (list) => {
+        if (list.length === 0) return;
+        const hydrated: GroupOption[] = await Promise.all(
+          list.map(async (g) => {
+            try {
+              const members = await api.listMembers(token, g.id);
+              return {
+                id: g.id,
+                name: g.name,
+                members: members.length > 0 ? members.map((m) => m.displayName) : ['Thành viên'],
+                memberDtos: members,
+              };
+            } catch {
+              return { id: g.id, name: g.name, members: ['An', 'Bình'] };
+            }
+          })
+        );
+        setGroupList(hydrated);
+        if (!params.wheelTs) {
+          setSelectedGroupId((prev) =>
+            hydrated.some((h) => h.id === prev) ? prev : hydrated[0].id
+          );
+        }
+      })
+      .catch(() => {});
+  }, [token, params.wheelTs]);
+
+  useEffect(() => {
+    loadGroups();
+  }, [loadGroups]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadGroups();
+    }, [loadGroups])
+  );
+
+  // Ensure local equalMembers / percents / shares stay aligned if backend hydrates groupMembers
+  useEffect(() => {
+    if (groupMembers.length === 0) return;
+    setPaidBy((prev) => (groupMembers.includes(prev) ? prev : groupMembers[0]));
+    setEqualMembers((prev) => {
+      const valid = prev.filter((m) => groupMembers.includes(m));
+      return valid.length > 0 ? valid : [...groupMembers];
+    });
+    setShares((prev) => {
+      const hasAny = groupMembers.some((m) => prev[m] !== undefined);
+      if (hasAny) return prev;
+      const next: Record<string, number> = {};
+      groupMembers.forEach((m) => {
+        next[m] = 1;
+      });
+      return next;
+    });
+    if (!wheelPreset || wheelPreset.groupId !== selectedGroup.id) {
+      setPercents((prev) => {
+        const allPresent = groupMembers.every((m) => prev[m] !== undefined);
+        if (allPresent) return prev;
+        return buildEqualPercentsMap(groupMembers);
+      });
+    }
+  }, [groupMembers, selectedGroup.id, wheelPreset]);
+
+  // Apply Wheel handoff when returning from "Chia bill ngay"
+  useEffect(() => {
+    if (!params.wheelTs || params.wheelTs === lastWheelTsRef.current) return;
+    lastWheelTsRef.current = params.wheelTs;
+
+    let parsedMembers: string[] = [];
+    let parsedActive: string[] = [];
+    try {
+      if (params.wheelMembersJson) parsedMembers = JSON.parse(params.wheelMembersJson);
+    } catch {}
+    try {
+      if (params.wheelActiveMembersJson) parsedActive = JSON.parse(params.wheelActiveMembersJson);
+    } catch {}
+
+    const targetGroupId = params.wheelGroupId || groupList[0]?.id || DEMO_GROUPS[0].id;
+    const existingGroup = groupList.find((g) => g.id === targetGroupId);
+    const finalMembers =
+      parsedMembers.length > 0
+        ? parsedMembers
+        : existingGroup?.members || ['An', 'Bình'];
+    const finalGroupName = params.wheelGroupName || existingGroup?.name || 'Nhóm quay';
+    const winnerName = (params.wheelWinner || finalMembers[0] || '').trim();
+    const winnerPct = Math.max(0, Math.min(100, parseFloat(params.wheelWinnerPercent || '100') || 0));
+
+    setGroupList((prev) => {
+      const exists = prev.some((g) => g.id === targetGroupId);
+      if (exists) {
+        return prev.map((g) =>
+          g.id === targetGroupId
+            ? { ...g, name: finalGroupName, members: finalMembers }
+            : g
+        );
+      }
+      return [{ id: targetGroupId, name: finalGroupName, members: finalMembers }, ...prev];
+    });
+
+    setSelectedGroupId(targetGroupId);
+    setMode('PERCENT');
+    setEqualMembers([...finalMembers]);
+
+    const wheelPctMap = buildWheelPercents(finalMembers, parsedActive, winnerName, winnerPct);
+    setPercents(wheelPctMap);
+
+    const nextShares: Record<string, number> = {};
+    finalMembers.forEach((m) => {
+      nextShares[m] = 1;
+    });
+    setShares(nextShares);
+
+    // Choose payer: prefer logged-in user if in group, otherwise winner/first
+    const myMatch = user?.name
+      ? finalMembers.find((m) => m.trim().toLowerCase() === user.name.trim().toLowerCase())
+      : undefined;
+    setPaidBy(myMatch || winnerName || finalMembers[0]);
+
+    setTitle((prev) =>
+      !prev.trim() || prev === 'Lẩu gà lá é' || prev.startsWith('Kèo Vòng Quay')
+        ? `Kèo Vòng Quay • ${finalGroupName}`
+        : prev
+    );
+
+    setWheelPreset({
+      groupId: targetGroupId,
+      groupName: finalGroupName,
+      members: finalMembers,
+      activeMembers: parsedActive.length > 0 ? parsedActive : finalMembers,
+      winner: winnerName,
+      winnerPct,
+    });
+  }, [
+    params.wheelTs,
+    params.wheelGroupId,
+    params.wheelGroupName,
+    params.wheelMembersJson,
+    params.wheelActiveMembersJson,
+    params.wheelWinner,
+    params.wheelWinnerPercent,
+    user?.name,
+  ]);
+
   const handleSelectGroup = (group: GroupOption) => {
     setSelectedGroupId(group.id);
     const mList = group.members;
@@ -130,13 +383,11 @@ export default function AddExpenseScreen() {
       setPaidBy(mList[0]);
     }
     setEqualMembers([...mList]);
+    setWheelPreset((prev) => (prev?.groupId === group.id ? prev : null));
 
-    // Distribute default percents & shares cleanly for new group
-    const basePct = Math.floor(100 / mList.length);
-    const nextPcts: Record<string, string> = {};
+    const nextPcts = buildEqualPercentsMap(mList);
     const nextShares: Record<string, number> = {};
-    mList.forEach((m, idx) => {
-      nextPcts[m] = String(idx === 0 ? 100 - basePct * (mList.length - 1) : basePct);
+    mList.forEach((m) => {
       nextShares[m] = 1;
     });
     setPercents(nextPcts);
@@ -226,13 +477,28 @@ export default function AddExpenseScreen() {
   };
 
   const distributeEqualPercents = () => {
-    const base = Math.floor(100 / groupMembers.length);
-    const next: Record<string, string> = {};
-    groupMembers.forEach((m, idx) => {
-      next[m] = String(idx === 0 ? 100 - base * (groupMembers.length - 1) : base);
-    });
-    setPercents(next);
+    setWheelPreset(null);
+    setPercents(buildEqualPercentsMap(groupMembers));
   };
+
+  const reapplyWheelPercents = () => {
+    if (!wheelPreset) return;
+    setPercents(
+      buildWheelPercents(
+        groupMembers,
+        wheelPreset.activeMembers,
+        wheelPreset.winner,
+        wheelPreset.winnerPct
+      )
+    );
+  };
+
+  const totalPercentSum = useMemo(() => {
+    const raw = groupMembers.reduce((sum, m) => sum + parsePct(percents[m]), 0);
+    return Math.round(raw * 100) / 100;
+  }, [groupMembers, percents]);
+
+  const isPercentExact100 = Math.abs(totalPercentSum - 100) <= 0.05;
 
   const compressAndSetReceipt = async (uri: string) => {
     try {
@@ -355,10 +621,29 @@ export default function AddExpenseScreen() {
     }
 
     if (mode === 'PERCENT') {
-      return groupMembers.map((m) => {
-        const pct = Number(percents[m] || 0);
-        return { name: m, amount: Math.round((total * pct) / 100) };
-      });
+      const weightsCents = groupMembers.map((m) => Math.round(parsePct(percents[m]) * 100));
+      const sumCents = weightsCents.reduce((s, c) => s + c, 0);
+      if (total <= 0 || sumCents === 0) {
+        return groupMembers.map((m) => ({ name: m, amount: 0 }));
+      }
+      if (Math.abs(sumCents - 10000) <= 5) {
+        // Exact 100%: distribute using largest-remainder so total VND equals displayTotal to the exact đồng!
+        const exacts = weightsCents.map((c) => (total * c) / sumCents);
+        const floors = exacts.map((e) => Math.floor(e));
+        let rem = total - floors.reduce((s, f) => s + f, 0);
+        const order = exacts
+          .map((e, i) => ({ i, frac: e - floors[i] }))
+          .sort((a, b) => b.frac - a.frac);
+        for (let k = 0; k < order.length && rem > 0; k += 1) {
+          floors[order[k].i] += 1;
+          rem -= 1;
+        }
+        return groupMembers.map((m, idx) => ({ name: m, amount: floors[idx] }));
+      }
+      return groupMembers.map((m, idx) => ({
+        name: m,
+        amount: Math.round((total * weightsCents[idx]) / 10000),
+      }));
     }
 
     if (mode === 'SHARE') {
@@ -391,7 +676,7 @@ export default function AddExpenseScreen() {
     });
   }, [items, mode, displayTotal, extraNetInput, percents, shares, groupMembers, equalMembers]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!title.trim()) {
       setStatusModal({
         visible: true,
@@ -401,12 +686,116 @@ export default function AddExpenseScreen() {
       });
       return;
     }
+
+    if (displayTotal <= 0) {
+      setStatusModal({
+        visible: true,
+        mood: 'error',
+        title: 'Chưa có tổng tiền',
+        subtitle: 'Vui lòng nhập tổng số tiền lớn hơn 0đ trước khi lưu bill.',
+      });
+      return;
+    }
+
+    if (mode === 'PERCENT' && !isPercentExact100) {
+      const diff = Math.round((100 - totalPercentSum) * 100) / 100;
+      setStatusModal({
+        visible: true,
+        mood: 'error',
+        title: `Tổng phần trăm đang là ${totalPercentSum}%`,
+        subtitle:
+          diff > 0
+            ? `Còn thiếu ${diff}% nữa mới đủ 100%. Hãy điều chỉnh lại tỉ lệ % nhé!`
+            : `Đang dư ${Math.abs(diff)}% so với 100%. Hãy giảm bớt phần trăm thừa nhé!`,
+      });
+      return;
+    }
+
+    const canPersistToServer =
+      Boolean(token) &&
+      !selectedGroup.id.startsWith('demo-') &&
+      Boolean(selectedGroup.memberDtos && selectedGroup.memberDtos.length > 0);
+
+    if (canPersistToServer && selectedGroup.memberDtos) {
+      const dtos = selectedGroup.memberDtos;
+      const payerDto =
+        dtos.find((d) => d.displayName.trim().toLowerCase() === paidBy.trim().toLowerCase()) ||
+        dtos[0];
+
+      const payload: Record<string, unknown> = {
+        title: title.trim(),
+        paidByMemberId: payerDto.id,
+        totalAmount: displayTotal,
+        splitType: mode,
+        note: wheelPreset
+          ? `Áp dụng Vòng quay: ${wheelPreset.winner} chịu ${formatPct(wheelPreset.winnerPct)}%`
+          : undefined,
+      };
+
+      if (mode === 'EQUAL') {
+        payload.participantMemberIds = equalMembers
+          .map((name) => dtos.find((d) => d.displayName === name)?.id)
+          .filter(Boolean);
+      } else if (mode === 'PERCENT') {
+        // Ensure exact integer/decimal sum === 100 for BigDecimal comparison on backend
+        const mapped = dtos.map((d) => ({
+          memberId: d.id,
+          value: parsePct(percents[d.displayName]),
+        }));
+        const sumCheck = mapped.reduce((s, x) => s + x.value, 0);
+        if (Math.abs(100 - sumCheck) > 0 && Math.abs(100 - sumCheck) <= 0.1 && mapped.length > 0) {
+          mapped[0].value = Math.round((mapped[0].value + (100 - sumCheck)) * 100) / 100;
+        }
+        payload.splits = mapped;
+      } else if (mode === 'SHARE') {
+        payload.splits = dtos.map((d) => ({
+          memberId: d.id,
+          value: shares[d.displayName] || 0,
+        }));
+      } else {
+        payload.items = items.map((it) => ({
+          name: it.name,
+          price: it.price,
+          sharedByMemberIds: it.members
+            .map((name) => dtos.find((d) => d.displayName === name)?.id)
+            .filter(Boolean),
+        }));
+      }
+
+      try {
+        setSavingExpense(true);
+        await api.createExpense(token!, selectedGroup.id, payload);
+        playSfx('success');
+        setStatusModal({
+          visible: true,
+          mood: 'success',
+          title: 'Đã lưu hóa đơn lên nhóm!',
+          subtitle: `"${title.trim()}" (${formatVnd(displayTotal)}) do ${payerDto.displayName} ứng trước đã đồng bộ vào ${selectedGroup.name}.`,
+        });
+        return;
+      } catch (e: unknown) {
+        const cleanMsg =
+          e instanceof Error && e.message && !e.message.trim().startsWith('{')
+            ? e.message
+            : 'Máy chủ chưa phản hồi, vui lòng thử lại sau.';
+        setStatusModal({
+          visible: true,
+          mood: 'error',
+          title: 'Chưa lưu được hóa đơn',
+          subtitle: cleanMsg,
+        });
+        return;
+      } finally {
+        setSavingExpense(false);
+      }
+    }
+
     playSfx('success');
     setStatusModal({
       visible: true,
       mood: 'success',
       title: 'Đã lưu hóa đơn!',
-      subtitle: `"${title}" (${formatVnd(displayTotal)}) do ${paidBy} ứng trước đã lưu vào ${selectedGroup.name}.`,
+      subtitle: `"${title.trim()}" (${formatVnd(displayTotal)}) do ${paidBy} ứng trước đã chia vào ${selectedGroup.name}.`,
     });
   };
 
@@ -429,7 +818,11 @@ export default function AddExpenseScreen() {
       <Pressable
         style={({ pressed }) => [
           styles.memberSelectorBar,
-          valid.length === 0 && styles.memberSelectorBarEmpty,
+          { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+          valid.length === 0 && {
+            borderColor: colors.error,
+            backgroundColor: isDark ? 'rgba(244,63,94,0.16)' : '#FEF2F2',
+          },
           pressed && styles.pressed,
         ]}
         onPress={onOpen}
@@ -443,7 +836,7 @@ export default function AddExpenseScreen() {
                   style={[
                     styles.tinyAvatar,
                     {
-                      backgroundColor: memberColor(m, groupMembers),
+                      backgroundColor: memberColor(m, groupMembers, sliceColors),
                       marginLeft: idx === 0 ? 0 : -7,
                     },
                   ]}
@@ -458,12 +851,12 @@ export default function AddExpenseScreen() {
               ) : null}
             </View>
           ) : (
-            <Ionicons name="alert-circle-outline" size={18} color={Theme.error} />
+            <Ionicons name="alert-circle-outline" size={18} color={colors.error} />
           )}
           <Text
             style={[
               styles.selectorSummaryText,
-              valid.length === 0 && { color: Theme.error },
+              { color: valid.length === 0 ? colors.error : colors.text },
             ]}
             numberOfLines={1}
           >
@@ -471,28 +864,52 @@ export default function AddExpenseScreen() {
           </Text>
         </View>
 
-        <View style={styles.editMembersPill}>
-          <Text style={styles.editMembersText}>Chọn</Text>
-          <Ionicons name="chevron-down" size={12} color={Theme.champagne600} />
+        <View style={[styles.editMembersPill, { backgroundColor: colors.champagne100 }]}>
+          <Text style={[styles.editMembersText, { color: colors.champagne600 }]}>Chọn</Text>
+          <Ionicons name="chevron-down" size={12} color={colors.champagne600} />
         </View>
       </Pressable>
     );
   };
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
       <MintVioletBackdrop subtle />
-      <SafeAreaView style={styles.container} edges={['left', 'right']}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        {/* Seamless Inline Header synced with Screen Backdrop */}
+        <View style={styles.inlineHeaderRow}>
+          <Text style={[styles.inlineHeaderTitle, { color: colors.text }]}>Thêm Bill</Text>
+          <View style={styles.inlineHeaderActions}>
+            <ThemeToggleButton size={36} />
+            <NotificationBellButton size={36} />
+          </View>
+        </View>
+
         {/* ZONE 1: Hero Total & Quick Group/Camera Bar */}
-        <Animated.View entering={FadeInDown.duration(260).springify()} style={[styles.heroCard, cardShadow]}>
+        <Animated.View
+          entering={FadeInDown.duration(260).springify()}
+          style={[
+            styles.heroCard,
+            shadowStyle,
+            !isDark && { backgroundColor: colors.cardDark },
+            isDark && { borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' },
+          ]}
+        >
+          {isDark ? (
+            <Image
+              source={require('@/assets/images/twilight-hero-v5.png')}
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+              resizeMode="cover"
+            />
+          ) : null}
           <View style={styles.heroTopRow}>
             <Text style={styles.heroKicker}>TỔNG HÓA ĐƠN</Text>
             <Pressable
               style={({ pressed }) => [styles.scanPill, pressed && styles.pressed]}
               onPress={() => setShowReceiptPicker(true)}
             >
-              <Ionicons name="camera" size={14} color={Theme.cardDark} />
+              <Ionicons name="camera" size={14} color="#4C1D95" />
               <Text style={styles.scanPillText}>{receiptUri ? 'Đổi ảnh bill' : 'Chụp / Quét Bill'}</Text>
             </Pressable>
           </View>
@@ -515,7 +932,7 @@ export default function AddExpenseScreen() {
 
           {/* Compact Group Selector inside Hero */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.heroGroupScroll}>
-            {GROUPS.map((g) => {
+            {groupList.map((g) => {
               const active = g.id === selectedGroupId;
               return (
                 <Pressable
@@ -523,7 +940,12 @@ export default function AddExpenseScreen() {
                   style={[styles.heroGroupChip, active && styles.heroGroupChipActive]}
                   onPress={() => handleSelectGroup(g)}
                 >
-                  <Text style={[styles.heroGroupText, active && styles.heroGroupTextActive]}>
+                  <Text
+                    style={[
+                      styles.heroGroupText,
+                      active && { color: '#4C1D95', fontWeight: '800' },
+                    ]}
+                  >
                     {g.name} ({g.members.length})
                   </Text>
                 </Pressable>
@@ -534,18 +956,21 @@ export default function AddExpenseScreen() {
 
         {/* Compact Receipt Preview Strip */}
         {receiptUri ? (
-          <Animated.View entering={FadeInDown.springify()} style={styles.receiptStrip}>
+          <Animated.View
+            entering={FadeInDown.springify()}
+            style={[styles.receiptStrip, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
+          >
             <Image source={{ uri: receiptUri }} style={styles.receiptThumb} />
             <View style={styles.flex1}>
-              <Text style={styles.receiptTitle} numberOfLines={1}>
+              <Text style={[styles.receiptTitle, { color: colors.text }]} numberOfLines={1}>
                 Ảnh hóa đơn sẵn sàng
               </Text>
-              <Text style={styles.receiptSub} numberOfLines={1}>
+              <Text style={[styles.receiptSub, { color: colors.textMuted }]} numberOfLines={1}>
                 Bấm AI Tách Món để điền
               </Text>
             </View>
             <Pressable
-              style={({ pressed }) => [styles.aiBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.aiBtn, { backgroundColor: colors.cardDark }, pressed && styles.pressed]}
               onPress={handleAiScanReceipt}
               disabled={scanningAi}
             >
@@ -565,7 +990,7 @@ export default function AddExpenseScreen() {
                 setReceiptBase64(null);
               }}
             >
-              <Ionicons name="close-circle" size={20} color={Theme.textLight} />
+              <Ionicons name="close-circle" size={20} color={colors.textLight} />
             </Pressable>
           </Animated.View>
         ) : null}
@@ -574,26 +999,30 @@ export default function AddExpenseScreen() {
         <Animated.View
           entering={FadeInDown.delay(50).duration(280).springify()}
           layout={LinearTransition.springify()}
-          style={[styles.mainCard, cardShadow]}
+          style={[styles.mainCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
         >
           <View style={styles.titleRow}>
-            <Ionicons name="receipt-outline" size={18} color={Theme.textMuted} />
+            <Ionicons name="receipt-outline" size={18} color={colors.textMuted} />
             <TextInput
-              style={styles.titleInput}
+              style={[styles.titleInput, { color: colors.text }]}
               value={title}
               onChangeText={setTitle}
               placeholder="Tên khoản chi (VD: Lẩu gà lá é)"
-              placeholderTextColor={Theme.textLight}
+              placeholderTextColor={colors.textLight}
             />
           </View>
 
-          <View style={styles.divider} />
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
-          {/* Scalable Payer Picker Button (Works for 3 to 50+ members) */}
+          {/* Scalable Payer Picker Button */}
           <View style={styles.inlineRow}>
-            <Text style={styles.inlineLabel}>Người trả trước</Text>
+            <Text style={[styles.inlineLabel, { color: colors.textMuted }]}>Người trả trước</Text>
             <Pressable
-              style={({ pressed }) => [styles.payerSelectorBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.payerSelectorBtn,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                pressed && styles.pressed,
+              ]}
               onPress={() => {
                 setPayerSearch('');
                 setShowPayerModal(true);
@@ -602,42 +1031,36 @@ export default function AddExpenseScreen() {
               <View
                 style={[
                   styles.payerAvatar,
-                  { backgroundColor: memberColor(paidBy, groupMembers) },
+                  { backgroundColor: memberColor(paidBy, groupMembers, sliceColors) },
                 ]}
               >
                 <Text style={styles.payerAvatarText}>{paidBy[0]}</Text>
               </View>
-              <Text style={styles.payerSelectedName} numberOfLines={1}>
+              <Text style={[styles.payerSelectedName, { color: colors.text }]} numberOfLines={1}>
                 {paidBy}
               </Text>
-              <Ionicons name="chevron-down" size={14} color={Theme.textMuted} />
+              <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
             </Pressable>
           </View>
 
-          {/* Segmented Split Mode */}
-          <View style={styles.segmented}>
-            {(
-              [
-                ['EQUAL', 'Đều'],
-                ['PERCENT', '%'],
-                ['SHARE', 'Phần'],
-                ['ITEMIZED', 'Theo món'],
-              ] as [SplitMode, string][]
-            ).map(([key, label]) => (
-              <Pressable
-                key={key}
-                style={[styles.segBtn, mode === key && styles.segBtnActive]}
-                onPress={() => setMode(key)}
-              >
-                <Text style={[styles.segText, mode === key && styles.segTextActive]}>{label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {/* Lucian Sliding Split Mode */}
+          <LucianSegmentedControl<SplitMode>
+            compact
+            accent="glass"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'EQUAL', label: 'Đều' },
+              { value: 'PERCENT', label: '%' },
+              { value: 'SHARE', label: 'Phần' },
+              { value: 'ITEMIZED', label: 'Theo món' },
+            ]}
+          />
 
-          {/* EQUAL Mode: Scalable Participant Selector */}
+          {/* EQUAL Mode */}
           {mode === 'EQUAL' ? (
             <View style={styles.itemsSection}>
-              <Text style={styles.inlineLabel}>Những người tham gia chia đều:</Text>
+              <Text style={[styles.inlineLabel, { color: colors.textMuted }]}>Những người tham gia chia đều:</Text>
               {renderAvatarSummaryBar(equalMembers, () => {
                 setMemberSearch('');
                 setActivePickerTarget('EQUAL');
@@ -648,36 +1071,107 @@ export default function AddExpenseScreen() {
           {/* PERCENT Mode */}
           {mode === 'PERCENT' ? (
             <View style={styles.itemsSection}>
-              <View style={styles.itemsHeader}>
-                <Text style={styles.itemsTitle}>
-                  Tổng: {groupMembers.reduce((s, m) => s + (Number(percents[m]) || 0), 0)}% / 100%
-                </Text>
-                <Pressable style={styles.quickActionLink} onPress={distributeEqualPercents}>
-                  <Text style={styles.quickActionLinkText}>Chia đều %</Text>
-                </Pressable>
-              </View>
-              {groupMembers.map((m) => (
-                <View key={m} style={styles.splitInputRow}>
-                  <View style={styles.memberRowLeft}>
-                    <View style={[styles.smallDot, { backgroundColor: memberColor(m, groupMembers) }]} />
-                    <Text style={styles.itemName} numberOfLines={1}>
-                      {m}
+              {wheelPreset && wheelPreset.groupId === selectedGroup.id ? (
+                <View
+                  style={[
+                    styles.wheelBannerBox,
+                    {
+                      backgroundColor: isDark ? 'rgba(45, 212, 191, 0.12)' : colors.primaryLight,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={[styles.wheelBannerTitle, { color: colors.primaryDark }]} numberOfLines={1}>
+                      🎯 Áp dụng kết quả Vòng quay
+                    </Text>
+                    <Text style={[styles.wheelBannerSub, { color: colors.text }]} numberOfLines={2}>
+                      {wheelPreset.winner} chịu {formatPct(wheelPreset.winnerPct)}% • phần còn lại ({formatPct(100 - wheelPreset.winnerPct)}%) tự động chia đều
                     </Text>
                   </View>
-                  <View style={styles.pctInputBox}>
-                    <TextInput
-                      style={[styles.pctInput, styles.tabular]}
-                      keyboardType="numeric"
-                      maxLength={3}
-                      value={percents[m] ?? '0'}
-                      onChangeText={(val) =>
-                        setPercents((prev) => ({ ...prev, [m]: val.replace(/[^0-9]/g, '') }))
-                      }
-                    />
-                    <Text style={styles.inlineLabel}>%</Text>
-                  </View>
+                  <Pressable hitSlop={8} onPress={() => setWheelPreset(null)}>
+                    <Ionicons name="close-circle" size={18} color={colors.primaryDark} />
+                  </Pressable>
                 </View>
-              ))}
+              ) : null}
+
+              <View style={styles.itemsHeader}>
+                <Text
+                  style={[
+                    styles.itemsTitle,
+                    { color: isPercentExact100 ? colors.success : colors.error },
+                  ]}
+                >
+                  Tổng: {totalPercentSum}% / 100%
+                  {!isPercentExact100
+                    ? totalPercentSum < 100
+                      ? ` (thiếu ${Math.round((100 - totalPercentSum) * 100) / 100}%)`
+                      : ` (dư ${Math.round((totalPercentSum - 100) * 100) / 100}%)`
+                    : ' ✓'}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {wheelPreset && wheelPreset.groupId === selectedGroup.id ? (
+                    <Pressable
+                      style={[styles.quickActionLink, { backgroundColor: colors.primaryLight }]}
+                      onPress={reapplyWheelPercents}
+                    >
+                      <Text style={[styles.quickActionLinkText, { color: colors.primaryDark }]}>
+                        Theo Wheel
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    style={[styles.quickActionLink, { backgroundColor: colors.champagne100 }]}
+                    onPress={distributeEqualPercents}
+                  >
+                    <Text style={[styles.quickActionLinkText, { color: colors.champagne600 }]}>
+                      Chia đều %
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {groupMembers.map((m) => {
+                const isWheelWinner =
+                  wheelPreset &&
+                  wheelPreset.groupId === selectedGroup.id &&
+                  m.trim().toLowerCase() === wheelPreset.winner.trim().toLowerCase();
+                return (
+                  <View key={m} style={[styles.splitInputRow, { borderTopColor: colors.border }]}>
+                    <View style={styles.memberRowLeft}>
+                      <View style={[styles.smallDot, { backgroundColor: memberColor(m, groupMembers, sliceColors) }]} />
+                      <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={1}>
+                        {m}
+                      </Text>
+                      {isWheelWinner ? (
+                        <View style={[styles.wheelWinnerBadge, { backgroundColor: colors.champagne100 }]}>
+                          <Text style={[styles.wheelWinnerBadgeText, { color: colors.champagne600 }]}>
+                            Trúng wheel
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View
+                      style={[
+                        styles.pctInputBox,
+                        { backgroundColor: colors.surfaceSubtle },
+                        isWheelWinner && { borderWidth: 1, borderColor: colors.primaryBorder },
+                      ]}
+                    >
+                      <TextInput
+                        style={[styles.pctInput, styles.tabular, { color: colors.text }]}
+                        keyboardType="decimal-pad"
+                        maxLength={6}
+                        value={percents[m] ?? '0'}
+                        onChangeText={(val) =>
+                          setPercents((prev) => ({ ...prev, [m]: sanitizePercentInput(val) }))
+                        }
+                      />
+                      <Text style={[styles.inlineLabel, { color: colors.textMuted }]}>%</Text>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
           ) : null}
 
@@ -685,11 +1179,11 @@ export default function AddExpenseScreen() {
           {mode === 'SHARE' ? (
             <View style={styles.itemsSection}>
               <View style={styles.itemsHeader}>
-                <Text style={styles.itemsTitle}>
+                <Text style={[styles.itemsTitle, { color: colors.text }]}>
                   Tổng: {groupMembers.reduce((s, m) => s + (shares[m] || 0), 0)} phần
                 </Text>
                 <Pressable
-                  style={styles.quickActionLink}
+                  style={[styles.quickActionLink, { backgroundColor: colors.champagne100 }]}
                   onPress={() => {
                     const reset: Record<string, number> = {};
                     groupMembers.forEach((m) => {
@@ -698,32 +1192,34 @@ export default function AddExpenseScreen() {
                     setShares(reset);
                   }}
                 >
-                  <Text style={styles.quickActionLinkText}>Đặt về 1 phần</Text>
+                  <Text style={[styles.quickActionLinkText, { color: colors.champagne600 }]}>Đặt về 1 phần</Text>
                 </Pressable>
               </View>
               {groupMembers.map((m) => (
-                <View key={m} style={styles.splitInputRow}>
+                <View key={m} style={[styles.splitInputRow, { borderTopColor: colors.border }]}>
                   <View style={styles.memberRowLeft}>
-                    <View style={[styles.smallDot, { backgroundColor: memberColor(m, groupMembers) }]} />
-                    <Text style={styles.itemName} numberOfLines={1}>
+                    <View style={[styles.smallDot, { backgroundColor: memberColor(m, groupMembers, sliceColors) }]} />
+                    <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={1}>
                       {m}
                     </Text>
                   </View>
                   <View style={styles.shareStepper}>
                     <Pressable
-                      style={styles.shareBtn}
+                      style={[styles.shareBtn, { backgroundColor: colors.surfaceSubtle }]}
                       onPress={() =>
                         setShares((prev) => ({ ...prev, [m]: Math.max(0, (prev[m] || 0) - 1) }))
                       }
                     >
-                      <Text style={styles.shareBtnText}>−</Text>
+                      <Text style={[styles.shareBtnText, { color: colors.text }]}>−</Text>
                     </Pressable>
-                    <Text style={[styles.shareVal, styles.tabular]}>{shares[m] || 0} phần</Text>
+                    <Text style={[styles.shareVal, styles.tabular, { color: colors.text }]}>
+                      {shares[m] || 0} phần
+                    </Text>
                     <Pressable
-                      style={styles.shareBtn}
+                      style={[styles.shareBtn, { backgroundColor: colors.surfaceSubtle }]}
                       onPress={() => setShares((prev) => ({ ...prev, [m]: (prev[m] || 0) + 1 }))}
                     >
-                      <Text style={styles.shareBtnText}>+</Text>
+                      <Text style={[styles.shareBtnText, { color: colors.text }]}>+</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -731,14 +1227,17 @@ export default function AddExpenseScreen() {
             </View>
           ) : null}
 
-          {/* ITEMIZED Mode: Clean Compact Avatar Summary per Dish */}
+          {/* ITEMIZED Mode */}
           {mode === 'ITEMIZED' ? (
             <View style={styles.itemsSection}>
               <View style={styles.itemsHeader}>
-                <Text style={styles.itemsTitle}>Các món ({items.length})</Text>
-                <Pressable style={styles.addItemPill} onPress={() => setShowAddItem(true)}>
-                  <Ionicons name="add" size={15} color="#FFFFFF" />
-                  <Text style={styles.addItemText}>Thêm món</Text>
+                <Text style={[styles.itemsTitle, { color: colors.text }]}>Các món ({items.length})</Text>
+                <Pressable
+                  style={[styles.addItemPill, { backgroundColor: colors.primary }]}
+                  onPress={() => setShowAddItem(true)}
+                >
+                  <Ionicons name="add" size={15} color={isDark ? '#0B111E' : '#FFFFFF'} />
+                  <Text style={[styles.addItemText, isDark && { color: '#0B111E' }]}>Thêm món</Text>
                 </Pressable>
               </View>
 
@@ -748,21 +1247,22 @@ export default function AddExpenseScreen() {
                   entering={FadeInDown.springify()}
                   exiting={FadeOutUp.duration(160)}
                   layout={LinearTransition.springify()}
-                  style={[styles.itemRow, idx > 0 && styles.itemBorderTop]}
+                  style={[styles.itemRow, idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
                 >
                   <View style={styles.itemTop}>
-                    <Text style={styles.itemName} numberOfLines={1}>
+                    <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={1}>
                       {item.name}
                     </Text>
                     <View style={styles.itemPriceGroup}>
-                      <Text style={[styles.itemPrice, styles.tabular]}>{formatVnd(item.price)}</Text>
+                      <Text style={[styles.itemPrice, styles.tabular, { color: colors.primaryDark }]}>
+                        {formatVnd(item.price)}
+                      </Text>
                       <Pressable hitSlop={8} onPress={() => handleDeleteItem(item.id)}>
-                        <Ionicons name="trash-outline" size={15} color={Theme.textLight} />
+                        <Ionicons name="trash-outline" size={15} color={colors.textLight} />
                       </Pressable>
                     </View>
                   </View>
 
-                  {/* Compact Avatar Stack Summary Bar instead of 10 overflowing chips */}
                   {renderAvatarSummaryBar(item.members, () => {
                     setMemberSearch('');
                     setActivePickerTarget(item.id);
@@ -771,10 +1271,10 @@ export default function AddExpenseScreen() {
               ))}
 
               {/* VAT / Fee inline */}
-              <View style={styles.vatRow}>
-                <Text style={styles.inlineLabel}>VAT + Phí − Giảm giá</Text>
+              <View style={[styles.vatRow, { borderTopColor: colors.border }]}>
+                <Text style={[styles.inlineLabel, { color: colors.textMuted }]}>VAT + Phí − Giảm giá</Text>
                 <TextInput
-                  style={[styles.vatInput, styles.tabular]}
+                  style={[styles.vatInput, styles.tabular, { backgroundColor: colors.surfaceSubtle, color: colors.text }]}
                   keyboardType="numeric"
                   value={extraNetInput}
                   onChangeText={setExtraNetInput}
@@ -784,16 +1284,18 @@ export default function AddExpenseScreen() {
           ) : null}
         </Animated.View>
 
-        {/* ZONE 3: Scalable Breakdown Summary Card + Save CTA */}
-        <View style={[styles.breakdownCard, cardShadow]}>
+        {/* ZONE 3: Breakdown Summary Card + Save CTA */}
+        <View style={[styles.breakdownCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={styles.itemsHeader}>
-            <Text style={styles.itemsTitle}>Phân bổ ({groupMembers.length} thành viên)</Text>
+            <Text style={[styles.itemsTitle, { color: colors.text }]}>
+              Phân bổ ({groupMembers.length} thành viên)
+            </Text>
             <Pressable
               hitSlop={8}
               onPress={() => setShowAllBreakdown((v) => !v)}
-              style={styles.quickActionLink}
+              style={[styles.quickActionLink, { backgroundColor: colors.champagne100 }]}
             >
-              <Text style={styles.quickActionLinkText}>
+              <Text style={[styles.quickActionLinkText, { color: colors.champagne600 }]}>
                 {showAllBreakdown ? 'Thu gọn' : 'Xem dạng bảng'}
               </Text>
             </Pressable>
@@ -802,21 +1304,21 @@ export default function AddExpenseScreen() {
           {showAllBreakdown ? (
             <View style={styles.breakdownTable}>
               {breakdown.map((b) => (
-                <View key={b.name} style={styles.breakdownTableRow}>
+                <View key={b.name} style={[styles.breakdownTableRow, { backgroundColor: colors.surfaceSubtle }]}>
                   <View style={styles.memberRowLeft}>
                     <View
                       style={[
                         styles.payerAvatar,
-                        { backgroundColor: memberColor(b.name, groupMembers) },
+                        { backgroundColor: memberColor(b.name, groupMembers, sliceColors) },
                       ]}
                     >
                       <Text style={styles.payerAvatarText}>{b.name[0]}</Text>
                     </View>
-                    <Text style={styles.breakdownTableName} numberOfLines={1}>
+                    <Text style={[styles.breakdownTableName, { color: colors.text }]} numberOfLines={1}>
                       {b.name}
                     </Text>
                   </View>
-                  <Text style={[styles.breakdownTableAmt, styles.tabular]}>
+                  <Text style={[styles.breakdownTableAmt, styles.tabular, { color: colors.primaryDark }]}>
                     {formatVnd(b.amount)}
                   </Text>
                 </View>
@@ -829,19 +1331,25 @@ export default function AddExpenseScreen() {
               contentContainerStyle={styles.breakdownScroll}
             >
               {breakdown.map((b) => (
-                <View key={b.name} style={styles.breakdownSlidePill}>
+                <View
+                  key={b.name}
+                  style={[
+                    styles.breakdownSlidePill,
+                    { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                  ]}
+                >
                   <View
                     style={[
                       styles.payerAvatar,
-                      { backgroundColor: memberColor(b.name, groupMembers) },
+                      { backgroundColor: memberColor(b.name, groupMembers, sliceColors) },
                     ]}
                   >
                     <Text style={styles.payerAvatarText}>{b.name[0]}</Text>
                   </View>
-                  <Text style={styles.breakdownName} numberOfLines={1}>
+                  <Text style={[styles.breakdownName, { color: colors.text }]} numberOfLines={1}>
                     {b.name}
                   </Text>
-                  <Text style={[styles.breakdownAmt, styles.tabular]} numberOfLines={1}>
+                  <Text style={[styles.breakdownAmt, styles.tabular, { color: colors.primaryDark }]} numberOfLines={1}>
                     {formatVnd(b.amount)}
                   </Text>
                 </View>
@@ -850,33 +1358,39 @@ export default function AddExpenseScreen() {
           )}
         </View>
 
-        <Pressable
-          style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}
+        <LucianButton
+          variant="primary"
+          icon="checkmark-circle"
+          label={savingExpense ? 'Đang lưu...' : 'Lưu bill'}
+          disabled={savingExpense}
           onPress={handleSave}
-        >
-          <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
-          <Text style={styles.saveBtnText}>Lưu bill</Text>
-        </Pressable>
+        />
       </ScrollView>
 
       {/* MODAL 1: Scalable Payer Picker */}
       <Modal visible={showPayerModal} transparent animationType="fade">
-        <Pressable style={styles.modalBackdrop} onPress={() => setShowPayerModal(false)}>
-          <Pressable style={[styles.sheetCard, cardShadow]} onPress={() => {}}>
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}
+          onPress={() => setShowPayerModal(false)}
+        >
+          <Pressable
+            style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+            onPress={() => {}}
+          >
             <View style={styles.itemsHeader}>
-              <Text style={styles.sheetTitle}>Ai là người trả tiền trước?</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Ai là người trả tiền trước?</Text>
               <Pressable hitSlop={8} onPress={() => setShowPayerModal(false)}>
-                <Ionicons name="close-circle" size={24} color={Theme.textLight} />
+                <Ionicons name="close-circle" size={24} color={colors.textLight} />
               </Pressable>
             </View>
 
             {groupMembers.length > 5 ? (
-              <View style={styles.modalSearchBox}>
-                <Ionicons name="search-outline" size={16} color={Theme.textLight} />
+              <View style={[styles.modalSearchBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                <Ionicons name="search-outline" size={16} color={colors.textLight} />
                 <TextInput
-                  style={styles.modalSearchInput}
+                  style={[styles.modalSearchInput, { color: colors.text }]}
                   placeholder="Tìm tên thành viên..."
-                  placeholderTextColor={Theme.textLight}
+                  placeholderTextColor={colors.textLight}
                   value={payerSearch}
                   onChangeText={setPayerSearch}
                 />
@@ -889,7 +1403,13 @@ export default function AddExpenseScreen() {
                 return (
                   <View key={m} style={styles.modalGridCol}>
                     <Pressable
-                      style={[styles.modalMemberTile, active && styles.modalMemberTileActive]}
+                      style={[
+                        styles.modalMemberTile,
+                        {
+                          backgroundColor: active ? colors.primaryLight : colors.surfaceSubtle,
+                          borderColor: active ? colors.primary : colors.border,
+                        },
+                      ]}
                       onPress={() => {
                         setPaidBy(m);
                         setShowPayerModal(false);
@@ -898,13 +1418,16 @@ export default function AddExpenseScreen() {
                       <View
                         style={[
                           styles.payerAvatar,
-                          { backgroundColor: memberColor(m, groupMembers) },
+                          { backgroundColor: memberColor(m, groupMembers, sliceColors) },
                         ]}
                       >
                         <Text style={styles.payerAvatarText}>{m[0]}</Text>
                       </View>
                       <Text
-                        style={[styles.modalMemberName, active && styles.modalMemberNameActive]}
+                        style={[
+                          styles.modalMemberName,
+                          { color: active ? colors.primaryDark : colors.text },
+                        ]}
                         numberOfLines={1}
                       >
                         {m}
@@ -912,7 +1435,7 @@ export default function AddExpenseScreen() {
                       <Ionicons
                         name={active ? 'radio-button-on' : 'radio-button-off'}
                         size={18}
-                        color={active ? Theme.primaryDark : Theme.textLight}
+                        color={active ? colors.primaryDark : colors.textLight}
                       />
                     </Pressable>
                   </View>
@@ -925,17 +1448,23 @@ export default function AddExpenseScreen() {
 
       {/* MODAL 2: Multi-Member Picker for Dish / Equal Split */}
       <Modal visible={!!activePickerTarget} transparent animationType="fade">
-        <Pressable style={styles.modalBackdrop} onPress={() => setActivePickerTarget(null)}>
-          <Animated.View entering={ZoomIn.duration(180)} style={[styles.sheetCard, cardShadow]}>
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}
+          onPress={() => setActivePickerTarget(null)}
+        >
+          <Animated.View
+            entering={ZoomIn.duration(180)}
+            style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+          >
             <Pressable style={styles.pickerInner} onPress={() => {}}>
               <View style={styles.itemsHeader}>
                 <View style={styles.flex1}>
-                  <Text style={styles.sheetTitle} numberOfLines={1}>
+                  <Text style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={1}>
                     {activePickerTarget === 'EQUAL'
                       ? 'Người tham gia chia đều'
                       : `Ai ăn: ${activeEditingItem?.name || ''}`}
                   </Text>
-                  <Text style={styles.pickerLiveSub}>
+                  <Text style={[styles.pickerLiveSub, { color: colors.primaryDark }]}>
                     Đã chọn {pickerSelectedMembers.length}/{groupMembers.length} người
                     {activeEditingItem && pickerSelectedMembers.length > 0
                       ? ` • ${formatVnd(activeEditingItem.price / pickerSelectedMembers.length)}/người`
@@ -943,34 +1472,35 @@ export default function AddExpenseScreen() {
                   </Text>
                 </View>
                 <Pressable hitSlop={8} onPress={() => setActivePickerTarget(null)}>
-                  <Ionicons name="close-circle" size={24} color={Theme.textLight} />
+                  <Ionicons name="close-circle" size={24} color={colors.textLight} />
                 </Pressable>
               </View>
 
-              {/* Quick Select All / Clear All */}
               <View style={styles.bulkActionRow}>
                 <Pressable
-                  style={styles.bulkBtn}
+                  style={[styles.bulkBtn, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}
                   onPress={() => setAllPickerMembers(true)}
                 >
-                  <Ionicons name="checkmark-done" size={15} color={Theme.primaryDark} />
-                  <Text style={styles.bulkBtnText}>Chọn cả nhóm ({groupMembers.length})</Text>
+                  <Ionicons name="checkmark-done" size={15} color={colors.primaryDark} />
+                  <Text style={[styles.bulkBtnText, { color: colors.primaryDark }]}>
+                    Chọn cả nhóm ({groupMembers.length})
+                  </Text>
                 </Pressable>
                 <Pressable
-                  style={styles.bulkBtnMuted}
+                  style={[styles.bulkBtnMuted, { backgroundColor: colors.surfaceSubtle }]}
                   onPress={() => setAllPickerMembers(false)}
                 >
-                  <Text style={styles.bulkBtnMutedText}>Bỏ chọn hết</Text>
+                  <Text style={[styles.bulkBtnMutedText, { color: colors.textMuted }]}>Bỏ chọn hết</Text>
                 </Pressable>
               </View>
 
               {groupMembers.length > 5 ? (
-                <View style={styles.modalSearchBox}>
-                  <Ionicons name="search-outline" size={16} color={Theme.textLight} />
+                <View style={[styles.modalSearchBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <Ionicons name="search-outline" size={16} color={colors.textLight} />
                   <TextInput
-                    style={styles.modalSearchInput}
+                    style={[styles.modalSearchInput, { color: colors.text }]}
                     placeholder="Tìm nhanh thành viên..."
-                    placeholderTextColor={Theme.textLight}
+                    placeholderTextColor={colors.textLight}
                     value={memberSearch}
                     onChangeText={setMemberSearch}
                   />
@@ -983,19 +1513,28 @@ export default function AddExpenseScreen() {
                   return (
                     <View key={m} style={styles.modalGridCol}>
                       <Pressable
-                        style={[styles.modalMemberTile, checked && styles.modalMemberTileActive]}
+                        style={[
+                          styles.modalMemberTile,
+                          {
+                            backgroundColor: checked ? colors.primaryLight : colors.surfaceSubtle,
+                            borderColor: checked ? colors.primary : colors.border,
+                          },
+                        ]}
                         onPress={() => togglePickerMember(m)}
                       >
                         <View
                           style={[
                             styles.payerAvatar,
-                            { backgroundColor: memberColor(m, groupMembers) },
+                            { backgroundColor: memberColor(m, groupMembers, sliceColors) },
                           ]}
                         >
                           <Text style={styles.payerAvatarText}>{m[0]}</Text>
                         </View>
                         <Text
-                          style={[styles.modalMemberName, checked && styles.modalMemberNameActive]}
+                          style={[
+                            styles.modalMemberName,
+                            { color: checked ? colors.primaryDark : colors.text },
+                          ]}
                           numberOfLines={1}
                         >
                           {m}
@@ -1003,7 +1542,7 @@ export default function AddExpenseScreen() {
                         <Ionicons
                           name={checked ? 'checkmark-circle' : 'ellipse-outline'}
                           size={19}
-                          color={checked ? Theme.primaryDark : Theme.textLight}
+                          color={checked ? colors.primaryDark : colors.textLight}
                         />
                       </Pressable>
                     </View>
@@ -1012,10 +1551,10 @@ export default function AddExpenseScreen() {
               </ScrollView>
 
               <Pressable
-                style={styles.sheetConfirmFullBtn}
+                style={[styles.sheetConfirmFullBtn, { backgroundColor: colors.primary }]}
                 onPress={() => setActivePickerTarget(null)}
               >
-                <Text style={styles.sheetConfirmText}>
+                <Text style={[styles.sheetConfirmText, isDark && { color: '#0B111E' }]}>
                   Xong ({pickerSelectedMembers.length} người)
                 </Text>
               </Pressable>
@@ -1026,30 +1565,49 @@ export default function AddExpenseScreen() {
 
       {/* MODAL 3: Add New Dish */}
       <Modal visible={showAddItem} transparent animationType="fade">
-        <Pressable style={styles.modalBackdrop} onPress={() => setShowAddItem(false)}>
-          <Pressable style={[styles.sheetCard, cardShadow]} onPress={() => {}}>
-            <Text style={styles.sheetTitle}>Thêm món mới</Text>
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}
+          onPress={() => setShowAddItem(false)}
+        >
+          <Pressable
+            style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}
+            onPress={() => {}}
+          >
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>Thêm món mới</Text>
             <TextInput
-              style={styles.modalInput}
+              style={[
+                styles.modalInput,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+              ]}
               placeholder="Tên món (VD: Bò nhúng giấm)"
-              placeholderTextColor={Theme.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={newItemName}
               onChangeText={setNewItemName}
             />
             <TextInput
-              style={[styles.modalInput, styles.tabular]}
+              style={[
+                styles.modalInput,
+                styles.tabular,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, color: colors.text },
+              ]}
               placeholder="Giá tiền VND (VD: 180000)"
-              placeholderTextColor={Theme.textMuted}
+              placeholderTextColor={colors.textMuted}
               keyboardType="numeric"
               value={newItemPrice}
               onChangeText={setNewItemPrice}
             />
             <View style={styles.modalBtnRow}>
-              <Pressable style={styles.sheetCancelBtn} onPress={() => setShowAddItem(false)}>
-                <Text style={styles.sheetCancelText}>Huỷ</Text>
+              <Pressable
+                style={[styles.sheetCancelBtn, { backgroundColor: colors.surfaceSubtle }]}
+                onPress={() => setShowAddItem(false)}
+              >
+                <Text style={[styles.sheetCancelText, { color: colors.textMuted }]}>Huỷ</Text>
               </Pressable>
-              <Pressable style={styles.sheetConfirmBtn} onPress={handleAddItem}>
-                <Text style={styles.sheetConfirmText}>Thêm món</Text>
+              <Pressable
+                style={[styles.sheetConfirmBtn, { backgroundColor: colors.primary }]}
+                onPress={handleAddItem}
+              >
+                <Text style={[styles.sheetConfirmText, isDark && { color: '#0B111E' }]}>Thêm món</Text>
               </Pressable>
             </View>
           </Pressable>
@@ -1058,25 +1616,28 @@ export default function AddExpenseScreen() {
 
       {/* MODAL 4: Camera / Photo Library */}
       <Modal visible={showReceiptPicker} transparent animationType="fade">
-        <Pressable style={styles.modalBackdrop} onPress={() => setShowReceiptPicker(false)}>
-          <View style={[styles.sheetCard, cardShadow]}>
-            <Text style={styles.sheetTitle}>Chụp hoặc chọn hóa đơn</Text>
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: colors.backdropScrim }]}
+          onPress={() => setShowReceiptPicker(false)}
+        >
+          <View style={[styles.sheetCard, shadowStyle, { backgroundColor: colors.modalBg, borderColor: colors.border }]}>
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>Chụp hoặc chọn hóa đơn</Text>
             <Pressable
-              style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.sheetOption, { backgroundColor: colors.surfaceSubtle }, pressed && styles.pressed]}
               onPress={handleCaptureCamera}
             >
-              <Ionicons name="camera" size={20} color={Theme.primaryDark} />
-              <Text style={styles.sheetOptionText}>Chụp ảnh bill bằng Camera</Text>
+              <Ionicons name="camera" size={20} color={colors.primaryDark} />
+              <Text style={[styles.sheetOptionText, { color: colors.text }]}>Chụp ảnh bill bằng Camera</Text>
             </Pressable>
             <Pressable
-              style={({ pressed }) => [styles.sheetOption, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.sheetOption, { backgroundColor: colors.surfaceSubtle }, pressed && styles.pressed]}
               onPress={handlePickLibrary}
             >
-              <Ionicons name="images" size={20} color={Theme.cardDark} />
-              <Text style={styles.sheetOptionText}>Chọn ảnh từ Thư viện</Text>
+              <Ionicons name="images" size={20} color={colors.cardDark} />
+              <Text style={[styles.sheetOptionText, { color: colors.text }]}>Chọn ảnh từ Thư viện</Text>
             </Pressable>
             <Pressable style={styles.sheetCancel} onPress={() => setShowReceiptPicker(false)}>
-              <Text style={styles.sheetCancelText}>Huỷ</Text>
+              <Text style={[styles.sheetCancelText, { color: colors.textMuted }]}>Huỷ</Text>
             </Pressable>
           </View>
         </Pressable>
@@ -1097,14 +1658,29 @@ export default function AddExpenseScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Theme.background },
   container: { flex: 1, backgroundColor: 'transparent' },
-  content: { padding: 16, gap: 12, paddingBottom: 108 },
+  content: { paddingHorizontal: 16, paddingTop: 6, gap: 12, paddingBottom: 108 },
+  inlineHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  inlineHeaderTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  inlineHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   heroCard: {
-    backgroundColor: Theme.cardDark,
-    borderRadius: 24,
-    borderBottomWidth: 5,
-    borderBottomColor: '#5B21B6',
+    borderRadius: 22,
     padding: 16,
     gap: 10,
+    overflow: 'hidden',
+    position: 'relative',
   },
   heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   heroKicker: { fontSize: 11, fontWeight: '800', color: '#DDD6FE', letterSpacing: 1 },
@@ -1136,10 +1712,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: Theme.card,
-    borderRadius: 18,
-    borderWidth: 2,
-    borderColor: Theme.primaryBorder,
+    borderRadius: 16,
+    borderWidth: 1,
     padding: 10,
     overflow: 'hidden',
   },
@@ -1160,10 +1734,8 @@ const styles = StyleSheet.create({
   aiBtnText: { fontSize: 11, fontWeight: '800', color: '#FFFFFF' },
   mainCard: {
     width: '100%',
-    backgroundColor: Theme.card,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderRadius: 22,
+    borderWidth: 1,
     padding: 16,
     gap: 12,
     overflow: 'hidden',
@@ -1178,9 +1750,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
     paddingLeft: 6,
     paddingRight: 10,
     paddingVertical: 5,
@@ -1239,9 +1809,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 10,
     paddingVertical: 7,
@@ -1332,9 +1900,26 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: Theme.text,
-    minWidth: 34,
+    minWidth: 42,
     textAlign: 'right',
   },
+  wheelBannerBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  wheelBannerTitle: { fontSize: 12.5, fontWeight: '800' },
+  wheelBannerSub: { fontSize: 11.5, fontWeight: '600', lineHeight: 16 },
+  wheelWinnerBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 99,
+  },
+  wheelWinnerBadgeText: { fontSize: 10, fontWeight: '800' },
   shareStepper: {
     flexShrink: 0,
     flexDirection: 'row',
@@ -1353,10 +1938,8 @@ const styles = StyleSheet.create({
   shareVal: { fontSize: 13, fontWeight: '800', color: Theme.text, minWidth: 50, textAlign: 'center' },
   breakdownCard: {
     width: '100%',
-    backgroundColor: Theme.card,
     borderRadius: 22,
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderWidth: 1,
     padding: 14,
     gap: 10,
     overflow: 'hidden',
@@ -1364,46 +1947,39 @@ const styles = StyleSheet.create({
   breakdownScroll: { gap: 8 },
   breakdownSlidePill: {
     width: 104,
-    backgroundColor: Theme.background,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderRadius: 15,
+    borderWidth: 1,
     paddingVertical: 10,
     paddingHorizontal: 8,
     alignItems: 'center',
     gap: 4,
   },
-  breakdownName: { fontSize: 12, fontWeight: '800', color: Theme.text },
-  breakdownAmt: { fontSize: 12, fontWeight: '900', color: Theme.primaryDark },
+  breakdownName: { fontSize: 12, fontWeight: '700' },
+  breakdownAmt: { fontSize: 12, fontWeight: '800' },
   breakdownTable: { gap: 6 },
   breakdownTableRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: Theme.background,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
   },
-  breakdownTableName: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '800', color: Theme.text },
-  breakdownTableAmt: { flexShrink: 0, fontSize: 13, fontWeight: '900', color: Theme.primaryDark },
+  breakdownTableName: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '700' },
+  breakdownTableAmt: { flexShrink: 0, fontSize: 13, fontWeight: '800' },
   saveBtn: {
     flexDirection: 'row',
     gap: 8,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 4,
-    borderBottomColor: Theme.primaryDark,
     paddingVertical: 15,
-    borderRadius: 18,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   tabular: { fontVariant: ['tabular-nums'] },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(30, 27, 75, 0.55)',
     justifyContent: 'center',
     padding: 16,
   },
@@ -1411,8 +1987,8 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 420,
     alignSelf: 'center',
-    backgroundColor: Theme.card,
     borderRadius: 24,
+    borderWidth: 1,
     padding: 18,
     gap: 12,
     overflow: 'hidden',
@@ -1470,51 +2046,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: Theme.background,
-    borderWidth: 1.5,
-    borderColor: Theme.border,
+    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 10,
     paddingVertical: 9,
   },
-  modalMemberTileActive: {
-    backgroundColor: Theme.primaryLight,
-    borderColor: Theme.primary,
-  },
-  modalMemberName: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '700', color: Theme.text },
-  modalMemberNameActive: { color: Theme.primaryDark, fontWeight: '800' },
+  modalMemberTileActive: {},
+  modalMemberName: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '700' },
+  modalMemberNameActive: { fontWeight: '800' },
   modalInput: {
-    borderWidth: 2,
-    borderColor: Theme.border,
+    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: Theme.text,
-    backgroundColor: Theme.background,
   },
   modalBtnRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
   sheetCancelBtn: {
     flex: 1,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: Theme.background,
     alignItems: 'center',
   },
   sheetConfirmBtn: {
     flex: 1.5,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: Theme.primary,
     alignItems: 'center',
   },
   sheetConfirmFullBtn: {
     width: '100%',
     paddingVertical: 13,
     borderRadius: 14,
-    backgroundColor: Theme.primary,
-    borderBottomWidth: 3,
-    borderBottomColor: Theme.primaryDark,
     alignItems: 'center',
   },
   sheetConfirmText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },

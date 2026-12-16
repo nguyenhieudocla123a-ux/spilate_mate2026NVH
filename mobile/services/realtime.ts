@@ -16,7 +16,8 @@ export type RealtimeEventType =
   | 'WHEEL_INVITE'
   | 'WHEEL_VIEWERS_UPDATED'
   | 'WHEEL_SPIN_START'
-  | 'WHEEL_SPIN_RESULT';
+  | 'WHEEL_SPIN_RESULT'
+  | 'WHEEL_REACTION';
 
 export interface WheelViewer {
   sessionId: string;
@@ -37,9 +38,20 @@ export interface RealtimeEvent {
   winnerName?: string;
   extraSpins?: number;
   stopAngleDeg?: number;
+  durationMs?: number;
+  elapsedMs?: number;
   weights?: Record<string, number>;
   viewers?: WheelViewer[];
+  emoji?: string;
   timestamp?: string;
+}
+
+export interface WheelReactionPayload {
+  groupId: string;
+  actorName: string;
+  hostAvatarUrl?: string;
+  emoji: string;
+  message?: string;
 }
 
 export interface WheelSpinBroadcast {
@@ -52,6 +64,7 @@ export interface WheelSpinBroadcast {
   winnerName: string;
   extraSpins: number;
   stopAngleDeg: number;
+  durationMs?: number;
   weights?: Record<string, number>;
 }
 
@@ -112,8 +125,10 @@ class GroupRealtimeManager {
     const entry = this.recentSpins.get(groupId);
     if (!entry) return null;
     this.recentSpins.delete(groupId);
-    const elapsedMs = Date.now() - entry.receivedAt;
-    if (elapsedMs > 4500) return null;
+    const serverElapsed = typeof entry.event.elapsedMs === 'number' ? entry.event.elapsedMs : 0;
+    const elapsedMs = serverElapsed + (Date.now() - entry.receivedAt);
+    const maxWindow = Math.max(4500, (entry.event.durationMs || 3800) + 1200);
+    if (elapsedMs > maxWindow) return null;
     return { event: entry.event, elapsedMs };
   }
 
@@ -170,6 +185,14 @@ class GroupRealtimeManager {
   sendWheelInvite(payload: WheelInvitePayload): void {
     this.sendJson({
       type: 'WHEEL_INVITE',
+      ...payload,
+      hostAvatarUrl: safeWsAvatar(payload.hostAvatarUrl),
+    });
+  }
+
+  sendWheelReaction(payload: WheelReactionPayload): void {
+    this.sendJson({
+      type: 'WHEEL_REACTION',
       ...payload,
       hostAvatarUrl: safeWsAvatar(payload.hostAvatarUrl),
     });

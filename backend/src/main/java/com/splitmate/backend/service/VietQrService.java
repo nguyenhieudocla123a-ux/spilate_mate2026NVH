@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 
 /**
  * Generates EMVCo / NAPAS 247 compliant VietQR payload strings locally (zero external cost).
@@ -66,7 +67,9 @@ public class VietQrService {
     }
 
     private String sanitizeAscii(String input) {
-        return input.replaceAll("[^\\x20-\\x7E]", "");
+        String replaced = input.replace('đ', 'd').replace('Đ', 'D');
+        String normalized = Normalizer.normalize(replaced, Normalizer.Form.NFD);
+        return normalized.replaceAll("\\p{M}+", "").replaceAll("[^\\x20-\\x7E]", "");
     }
 
     /**

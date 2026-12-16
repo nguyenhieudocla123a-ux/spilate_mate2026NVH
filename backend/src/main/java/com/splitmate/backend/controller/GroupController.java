@@ -215,12 +215,20 @@ public class GroupController {
             member.setUser(linkedUser);
         }
         GroupMember saved = memberRepo.save(member);
+        String msg = saved.getDisplayName() + " vừa tham gia nhóm " + group.getName();
+        ActivityLog log = new ActivityLog();
+        log.setGroup(group);
+        log.setActorName(saved.getDisplayName());
+        log.setAction("MEMBER_ADDED");
+        log.setDescription(msg);
+        activityLogRepo.save(log);
+
         realtimeHandler.broadcastToGroup(
                 groupId,
                 "MEMBER_ADDED",
                 saved.getDisplayName(),
-                saved.getDisplayName() + " vừa tham gia nhóm",
-                Map.of("memberId", saved.getId(), "displayName", saved.getDisplayName())
+                msg,
+                Map.of("memberId", saved.getId(), "displayName", saved.getDisplayName(), "groupName", group.getName())
         );
         return toMemberResponse(saved);
     }
