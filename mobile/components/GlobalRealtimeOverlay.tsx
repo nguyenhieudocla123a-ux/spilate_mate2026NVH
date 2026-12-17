@@ -245,7 +245,14 @@ export function GlobalRealtimeOverlay() {
       item.kind === 'WHEEL_SPIN_START' ||
       item.kind === 'WHEEL_SPIN_RESULT'
     ) {
-      router.push({ pathname: '/(tabs)/wheel', params: { groupId: item.groupId } });
+      router.push({
+        pathname: '/(tabs)/wheel',
+        params: {
+          groupId: item.groupId,
+          live: '1',
+          liveTs: String(Date.now()),
+        },
+      });
     } else {
       router.push({
         pathname: '/group/[id]',

@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { Platform } from 'react-native';
 import {
   AppTheme,
   DARK_SLICE_COLORS,
@@ -27,7 +28,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>('dark');
-  const [splashVisible, setSplashVisible] = useState(true);
+  const [splashVisible, setSplashVisible] = useState(Platform.OS !== 'web');
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);

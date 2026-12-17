@@ -1,4 +1,4 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 // Google Sign-In needs native code, so it only works in a development build
 // (NOT in Expo Go). The module is loaded lazily so Expo Go does not crash.
@@ -9,6 +9,7 @@ export const GOOGLE_WEB_CLIENT_ID =
 let configured = false;
 
 function loadModule(): typeof import('@react-native-google-signin/google-signin') | null {
+  if (Platform.OS === 'web') return null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('@react-native-google-signin/google-signin');
@@ -69,6 +70,11 @@ if (initialMod) {
 }
 
 export async function getGoogleIdToken(): Promise<string> {
+  if (Platform.OS === 'web') {
+    throw new Error(
+      'Đăng nhập Google chưa hỗ trợ trên bản Web. Bạn hãy đăng nhập bằng Email & Mật khẩu ở phía trên nhé!'
+    );
+  }
   const mod = loadModule();
   if (!mod) {
     throw new Error(

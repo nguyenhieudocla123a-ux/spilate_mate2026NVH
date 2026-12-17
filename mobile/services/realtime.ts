@@ -17,7 +17,9 @@ export type RealtimeEventType =
   | 'WHEEL_VIEWERS_UPDATED'
   | 'WHEEL_SPIN_START'
   | 'WHEEL_SPIN_RESULT'
-  | 'WHEEL_REACTION';
+  | 'WHEEL_REACTION'
+  | 'WHEEL_STATE_SYNC'
+  | 'WHEEL_END';
 
 export interface WheelViewer {
   sessionId: string;
@@ -30,6 +32,8 @@ export interface RealtimeEvent {
   type: RealtimeEventType;
   groupId?: string;
   groupName?: string;
+  eventId?: string;
+  eventTitle?: string;
   actorName?: string;
   hostAvatarUrl?: string;
   message?: string;
@@ -41,6 +45,7 @@ export interface RealtimeEvent {
   durationMs?: number;
   elapsedMs?: number;
   weights?: Record<string, number>;
+  excludedMembers?: string[];
   viewers?: WheelViewer[];
   emoji?: string;
   timestamp?: string;
@@ -57,6 +62,8 @@ export interface WheelReactionPayload {
 export interface WheelSpinBroadcast {
   groupId: string;
   groupName?: string;
+  eventId?: string;
+  eventTitle?: string;
   hostAvatarUrl?: string;
   spinnerName: string;
   billMode: string;
@@ -66,11 +73,14 @@ export interface WheelSpinBroadcast {
   stopAngleDeg: number;
   durationMs?: number;
   weights?: Record<string, number>;
+  excludedMembers?: string[];
 }
 
 export interface WheelInvitePayload {
   groupId: string;
   groupName: string;
+  eventId?: string;
+  eventTitle?: string;
   hostName: string;
   hostAvatarUrl?: string;
 }
@@ -219,6 +229,32 @@ class GroupRealtimeManager {
     this.sendJson({
       type: 'WHEEL_LEAVE',
       groupId,
+    });
+  }
+
+  sendWheelEnd(groupId: string, actorName: string): void {
+    if (this.activeWheelJoin?.groupId === groupId) {
+      this.activeWheelJoin = null;
+    }
+    this.sendJson({
+      type: 'WHEEL_END',
+      groupId,
+      actorName,
+    });
+  }
+
+  sendWheelStateSync(payload: {
+    groupId: string;
+    eventId?: string;
+    eventTitle?: string;
+    excludedMembers: string[];
+    weights: Record<string, number>;
+    billMode: string;
+    customPercent: string;
+  }): void {
+    this.sendJson({
+      type: 'WHEEL_STATE_SYNC',
+      ...payload,
     });
   }
 

@@ -17,10 +17,12 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { LucianButton } from '@/components/LucianComponents';
 import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { api } from '@/services/api';
+import { getGroupLockReason, subscribeWheelLock } from '@/services/wheelLock';
 import { DEMO_GROUP_EVENTS, GroupEventItem, SPLIT_TYPE_LABELS } from '@/constants/DemoEvents';
 import { formatVnd, Theme } from '@/constants/Theme';
 
@@ -39,6 +41,18 @@ export default function EventDetailScreen() {
     DEMO_GROUP_EVENTS.find((e) => e.id === eventId) || DEMO_GROUP_EVENTS[0];
 
   const [event, setEvent] = useState<GroupEventItem>(initialEvent);
+  const [lockVersion, setLockVersion] = useState(0);
+
+  useEffect(() => {
+    return subscribeWheelLock(() => setLockVersion((v) => v + 1));
+  }, []);
+
+  const targetGroupId = groupId || event.groupId;
+  const eventLockReason = React.useMemo(
+    () => getGroupLockReason(targetGroupId, event.id || event.title),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [targetGroupId, event.id, event.title, lockVersion]
+  );
   const [viewerPhoto, setViewerPhoto] = useState<LightboxPhoto | null>(null);
   const [showAddPhotoSheet, setShowAddPhotoSheet] = useState(false);
 
@@ -214,6 +228,54 @@ export default function EventDetailScreen() {
               </View>
             ) : null}
           </View>
+        </Animated.View>
+
+        {/* Wheel Action for This Specific Event */}
+        <Animated.View entering={FadeInDown.delay(45).duration(250).springify()}>
+          {eventLockReason ? (
+            <View
+              style={[
+                styles.sectionCard,
+                shadowStyle,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.primaryBorder,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingVertical: 12,
+                },
+              ]}
+            >
+              <Ionicons name="lock-closed" size={18} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.primary }}>
+                  Đã chốt & chia bill xong
+                </Text>
+                <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}>
+                  {eventLockReason} • Không thể quay lại sự kiện này
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <LucianButton
+              variant="violet"
+              icon="pie-chart-outline"
+              iconRight="arrow-forward"
+              label="Quay Wheel cho sự kiện này"
+              onPress={() => {
+                playSfx('pop');
+                router.push({
+                  pathname: '/(tabs)/wheel',
+                  params: {
+                    groupId: targetGroupId,
+                    eventId: event.id,
+                    eventTitle: event.title,
+                  },
+                });
+              }}
+            />
+          )}
         </Animated.View>
 
         {/* ZONE 2: Photos & Receipt Bento Grid */}

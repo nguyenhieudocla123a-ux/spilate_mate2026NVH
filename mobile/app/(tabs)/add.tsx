@@ -27,6 +27,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { api, GroupMemberDto } from '@/services/api';
+import { isWheelTsBilled, markGroupEventCompleted } from '@/services/wheelLock';
 import { formatVnd, Theme } from '@/constants/Theme';
 
 type SplitMode = 'EQUAL' | 'PERCENT' | 'SHARE' | 'ITEMIZED';
@@ -156,6 +157,8 @@ export default function AddExpenseScreen() {
   const params = useLocalSearchParams<{
     wheelGroupId?: string;
     wheelGroupName?: string;
+    wheelEventId?: string;
+    wheelEventTitle?: string;
     wheelMembersJson?: string;
     wheelActiveMembersJson?: string;
     wheelWinner?: string;
@@ -188,8 +191,11 @@ export default function AddExpenseScreen() {
     Dũng: 1,
   });
   const [wheelPreset, setWheelPreset] = useState<{
+    wheelTs?: string;
     groupId: string;
     groupName: string;
+    eventId?: string;
+    eventTitle?: string;
     members: string[];
     activeMembers: string[];
     winner: string;
@@ -299,6 +305,7 @@ export default function AddExpenseScreen() {
   // Apply Wheel handoff when returning from "Chia bill ngay"
   useEffect(() => {
     if (!params.wheelTs || params.wheelTs === lastWheelTsRef.current) return;
+    if (isWheelTsBilled(params.wheelTs)) return;
     lastWheelTsRef.current = params.wheelTs;
 
     let parsedMembers: string[] = [];
@@ -351,15 +358,25 @@ export default function AddExpenseScreen() {
       : undefined;
     setPaidBy(myMatch || winnerName || finalMembers[0]);
 
+    const incomingEventTitle =
+      params.wheelEventTitle && params.wheelEventTitle.trim() && params.wheelEventTitle !== 'Kèo mới'
+        ? params.wheelEventTitle.trim()
+        : '';
+
     setTitle((prev) =>
-      !prev.trim() || prev === 'Lẩu gà lá é' || prev.startsWith('Kèo Vòng Quay')
-        ? `Kèo Vòng Quay • ${finalGroupName}`
-        : prev
+      incomingEventTitle
+        ? incomingEventTitle
+        : !prev.trim() || prev === 'Lẩu gà lá é' || prev.startsWith('Kèo Vòng Quay')
+          ? `Kèo Vòng Quay • ${finalGroupName}`
+          : prev
     );
 
     setWheelPreset({
+      wheelTs: params.wheelTs,
       groupId: targetGroupId,
       groupName: finalGroupName,
+      eventId: params.wheelEventId || undefined,
+      eventTitle: incomingEventTitle || params.wheelEventTitle || undefined,
       members: finalMembers,
       activeMembers: parsedActive.length > 0 ? parsedActive : finalMembers,
       winner: winnerName,
@@ -762,15 +779,35 @@ export default function AddExpenseScreen() {
         }));
       }
 
+      if (wheelPreset?.wheelTs && isWheelTsBilled(wheelPreset.wheelTs)) {
+        setStatusModal({
+          visible: true,
+          mood: 'error',
+          title: 'Sự kiện đã chia bill',
+          subtitle: 'Kết quả vòng quay này đã được lưu bill trước đó, không thể chia lại.',
+        });
+        return;
+      }
+
       try {
         setSavingExpense(true);
         await api.createExpense(token!, selectedGroup.id, payload);
+        const savedTitle = title.trim();
+        markGroupEventCompleted(
+          selectedGroup.id,
+          wheelPreset?.wheelTs,
+          'Sự kiện này đã chia bill xong',
+          wheelPreset?.eventId || wheelPreset?.eventTitle || savedTitle
+        );
+        setWheelPreset(null);
+        setTitle('');
+        setTotalInput('');
         playSfx('success');
         setStatusModal({
           visible: true,
           mood: 'success',
           title: 'Đã lưu hóa đơn lên nhóm!',
-          subtitle: `"${title.trim()}" (${formatVnd(displayTotal)}) do ${payerDto.displayName} ứng trước đã đồng bộ vào ${selectedGroup.name}.`,
+          subtitle: `"${savedTitle}" (${formatVnd(displayTotal)}) do ${payerDto.displayName} ứng trước đã đồng bộ vào ${selectedGroup.name}.`,
         });
         return;
       } catch (e: unknown) {
@@ -790,12 +827,22 @@ export default function AddExpenseScreen() {
       }
     }
 
+    const savedDemoTitle = title.trim();
+    markGroupEventCompleted(
+      selectedGroup.id,
+      wheelPreset?.wheelTs,
+      'Sự kiện này đã chia bill xong',
+      wheelPreset?.eventId || wheelPreset?.eventTitle || savedDemoTitle
+    );
+    setWheelPreset(null);
+    setTitle('');
+    setTotalInput('');
     playSfx('success');
     setStatusModal({
       visible: true,
       mood: 'success',
       title: 'Đã lưu hóa đơn!',
-      subtitle: `"${title.trim()}" (${formatVnd(displayTotal)}) do ${paidBy} ứng trước đã chia vào ${selectedGroup.name}.`,
+      subtitle: `"${savedDemoTitle}" (${formatVnd(displayTotal)}) do ${paidBy} ứng trước đã chia vào ${selectedGroup.name}.`,
     });
   };
 

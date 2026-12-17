@@ -36,6 +36,7 @@ import Animated, {
   Easing,
   FadeInDown,
   LinearTransition,
+  ReduceMotion,
   runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -51,7 +52,14 @@ import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/context/AuthContext';
 import { useAppTheme } from '@/context/ThemeContext';
 import { api, GroupMemberDto } from '@/services/api';
+import {
+  getGroupLockReason,
+  markGroupEventCompleted,
+  subscribeWheelLock,
+  unlockGroupEvent,
+} from '@/services/wheelLock';
 import { realtimeManager, useGroupRealtime, WheelViewer } from '@/services/realtime';
+import { DEMO_GROUP_EVENTS } from '@/constants/DemoEvents';
 import { Theme } from '@/constants/Theme';
 
 const TWILIGHT_WHEEL_GLOW = require('@/assets/images/twilight-wheel-halo-v5.png');
@@ -77,6 +85,7 @@ const RADIUS = SIZE / 2;
 const WHEEL_R = RADIUS - 2;
 
 type BillMode = '100' | '50' | '0' | 'CUSTOM';
+type WheelPurpose = 'fun' | 'bill';
 type SpeedOption = 1 | 1.5 | 2;
 type MciName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -309,7 +318,7 @@ function FloatingReactionParticle({
   useEffect(() => {
     progress.value = withTiming(
       1,
-      { duration: 1650, easing: Easing.out(Easing.cubic) },
+      { duration: 1650, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.Never },
       (finished) => {
         if (finished) {
           runOnJS(onDone)(particle.id);
@@ -374,7 +383,7 @@ function ConfettiBurstPieceView({
   useEffect(() => {
     progress.value = withTiming(
       1,
-      { duration: 1150, easing: Easing.out(Easing.cubic) },
+      { duration: 1150, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.Never },
       (finished) => {
         if (finished) {
           runOnJS(onDone)(piece.id);
@@ -597,12 +606,24 @@ function SmoothMemberOddsRow({
 
 export default function WheelScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ groupId?: string }>();
+  const params = useLocalSearchParams<{
+    groupId?: string;
+    eventId?: string;
+    eventTitle?: string;
+    live?: string;
+    liveTs?: string;
+  }>();
   const { token, user } = useAuth();
   const { colors, sliceColors, shadowStyle, isDark, mode, setMode } = useAppTheme();
 
   const [wheelGroups, setWheelGroups] = useState<WheelGroupItem[]>(DEMO_WHEEL_GROUPS);
   const [selectedGroupId, setSelectedGroupId] = useState(DEMO_WHEEL_GROUPS[0].id);
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const [selectedEventTitle, setSelectedEventTitle] = useState('Kèo mới');
+  const [groupEvents, setGroupEvents] = useState<Array<{ id: string; title: string }>>([]);
+  const [newEventInput, setNewEventInput] = useState('');
+  const [wheelPurpose, setWheelPurpose] = useState<WheelPurpose>('fun');
+  const [isLiveSession, setIsLiveSession] = useState(false);
   const [billMode, setBillMode] = useState<BillMode>('100');
   const [customPercent, setCustomPercent] = useState('30');
   const [speedMultiplier, setSpeedMultiplier] = useState<SpeedOption>(1);
@@ -619,6 +640,11 @@ export default function WheelScreen() {
   const [particles, setParticles] = useState<FloatingEmojiParticle[]>([]);
   const [confettiBurst, setConfettiBurst] = useState<BurstConfettiPiece[]>([]);
   const [soundEnabled, toggleSound] = useSoundEnabled();
+  const [lockVersion, setLockVersion] = useState(0);
+
+  useEffect(() => {
+    return subscribeWheelLock(() => setLockVersion((v) => v + 1));
+  }, []);
 
   const lastJokeIdxRef = useRef(-1);
   const isRemoteSpinRef = useRef(false);
@@ -626,6 +652,9 @@ export default function WheelScreen() {
   const isFocusedRef = useRef(false);
   const remoteWinnerRef = useRef<string | null>(null);
   const remoteModeRef = useRef<{ billMode: BillMode; customPercent: string } | null>(null);
+  const pendingRemoteResultRef = useRef(false);
+  const waitingForHostResultRef = useRef(false);
+  const remoteResultFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const particleSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -678,6 +707,46 @@ export default function WheelScreen() {
       setSelectedGroupId(params.groupId);
     }
   }, [params.groupId, wheelGroups]);
+
+  useEffect(() => {
+    if (params.eventTitle || params.eventId) {
+      setSelectedEventId(params.eventId || '');
+      setSelectedEventTitle(params.eventTitle || 'Kèo mới');
+      setWheelPurpose('bill');
+    }
+  }, [params.eventId, params.eventTitle]);
+
+  useEffect(() => {
+    if (params.live === '1') {
+      setWheelPurpose('bill');
+      setIsLiveSession(true);
+    }
+  }, [params.live, params.liveTs]);
+
+  useEffect(() => {
+    if (!selectedGroupId) return;
+    if (selectedGroupId.startsWith('demo-')) {
+      setGroupEvents(
+        DEMO_GROUP_EVENTS.filter((e) => e.groupId === selectedGroupId).map((e) => ({
+          id: e.id,
+          title: e.title,
+        }))
+      );
+      return;
+    }
+    if (!token) {
+      setGroupEvents([]);
+      return;
+    }
+    api
+      .listExpenses(token, selectedGroupId)
+      .then((expenses) => {
+        setGroupEvents(expenses.map((e) => ({ id: e.id, title: e.title })));
+      })
+      .catch(() => {
+        setGroupEvents([]);
+      });
+  }, [selectedGroupId, token]);
 
   useEffect(() => {
     loadWheelGroups();
@@ -823,11 +892,24 @@ export default function WheelScreen() {
   const handleSelectGroup = (groupId: string) => {
     if (spinning) return;
     playSfx('pop');
+    if (groupId !== selectedGroupId) {
+      setSelectedEventId('');
+      setSelectedEventTitle('Kèo mới');
+    }
     setSelectedGroupId(groupId);
     setExcludedMembers([]);
-    setShowGroupSheet(false);
     setWinner(null);
     setLiveToast(null);
+  };
+
+  const handleSelectEvent = (eventId: string, eventTitle: string) => {
+    if (spinning) return;
+    playSfx('pop');
+    setSelectedEventId(eventId);
+    setSelectedEventTitle(eventTitle.trim() || 'Kèo mới');
+    setExcludedMembers([]);
+    setWinner(null);
+    setShowGroupSheet(false);
   };
 
   const setMemberWeight = (name: string, nextWeight: number) => {
@@ -882,6 +964,8 @@ export default function WheelScreen() {
         sendWheelSpinStart({
           groupId: selectedGroup.id,
           groupName: selectedGroup.name,
+          eventId: selectedEventId || undefined,
+          eventTitle: selectedEventTitle || 'Kèo mới',
           hostAvatarUrl: user?.avatarUrl,
           spinnerName: user?.name || 'Thành viên',
           billMode,
@@ -942,18 +1026,38 @@ export default function WheelScreen() {
       setWinnerJoke(pickNonRepeating(JOKES_PARTIAL)(winnerLabel, pctLabel));
     }
 
-    spawnReactionParticles('🎉', 3);
-    spawnReactionParticles('🔥', 2);
-    fireWinnerConfetti();
-
-    setShowWinnerModal(true);
-    setLiveToast(null);
-    playWin();
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+    const revealWinnerCelebration = () => {
+      spawnReactionParticles('🎉', 3);
+      spawnReactionParticles('🔥', 2);
+      fireWinnerConfetti();
+      setShowWinnerModal(true);
+      setLiveToast(null);
+      playWin();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+    };
 
     const remote = isRemoteSpinRef.current;
     isRemoteSpinRef.current = false;
-    if (!remote && token && !curGroup.id.startsWith('demo-') && curGroup.memberDtos) {
+
+    if (remote && pendingRemoteResultRef.current) {
+      // Wait for host's WHEEL_SPIN_RESULT broadcast (with 1400ms fallback) so viewer never sees result before host finishes spinning
+      waitingForHostResultRef.current = true;
+      setLiveToast('Đang chờ kết quả từ chủ phòng...');
+      if (remoteResultFallbackRef.current) clearTimeout(remoteResultFallbackRef.current);
+      remoteResultFallbackRef.current = setTimeout(() => {
+        if (!waitingForHostResultRef.current) return;
+        waitingForHostResultRef.current = false;
+        pendingRemoteResultRef.current = false;
+        revealWinnerCelebration();
+      }, 1400);
+      return;
+    }
+
+    waitingForHostResultRef.current = false;
+    pendingRemoteResultRef.current = false;
+    revealWinnerCelebration();
+
+    if (wheelPurpose === 'bill' && isLiveSession && !remote && token && !curGroup.id.startsWith('demo-') && curGroup.memberDtos) {
       const winnerDto = curGroup.memberDtos.find((m) => m.displayName === winnerLabel);
       if (winnerDto) {
         const backendMode: 'FULL' | 'HALF' | 'FREE' =
@@ -980,7 +1084,7 @@ export default function WheelScreen() {
     const target = currentBase + 360 * extraTurns + stopDeg;
     rotation.value = withTiming(
       target,
-      { duration: durationMs, easing: Easing.bezier(0.15, 0.85, 0.18, 1) },
+      { duration: durationMs, easing: Easing.bezier(0.15, 0.85, 0.18, 1), reduceMotion: ReduceMotion.Never },
       (finished) => {
         if (finished) {
           runOnJS(onSpinComplete)(target);
@@ -991,9 +1095,12 @@ export default function WheelScreen() {
 
   const applyRemoteSpin = (ev: {
     actorName?: string;
+    eventId?: string;
+    eventTitle?: string;
     billMode?: string;
     customPercent?: string;
     weights?: Record<string, number>;
+    excludedMembers?: string[];
     winnerName?: string;
     extraSpins?: number;
     stopAngleDeg?: number;
@@ -1012,13 +1119,27 @@ export default function WheelScreen() {
     if (ev.weights && typeof ev.weights === 'object') {
       setWeights(ev.weights);
     }
+    if (Array.isArray(ev.excludedMembers)) {
+      setExcludedMembers(ev.excludedMembers);
+    }
+    if (ev.eventTitle || ev.eventId) {
+      setSelectedEventId(ev.eventId || '');
+      setSelectedEventTitle(ev.eventTitle || 'Kèo mới');
+    }
     remoteModeRef.current = { billMode: incomingMode, customPercent: incomingPct };
     remoteWinnerRef.current = ev.winnerName || null;
     showQuickToast(`${ev.actorName || 'Thành viên'} đang quay trực tiếp!`);
     spawnReactionParticles('👀', 2);
     isRemoteSpinRef.current = true;
+    if (remoteResultFallbackRef.current) {
+      clearTimeout(remoteResultFallbackRef.current);
+      remoteResultFallbackRef.current = null;
+    }
+    waitingForHostResultRef.current = false;
+    pendingRemoteResultRef.current = !latestRef.current.selectedGroup.id.startsWith('demo-');
     const totalMs = ev.durationMs || 3800;
-    const remainingMs = Math.max(850, totalMs - (ev.elapsedMs || 0));
+    const elapsed = typeof ev.elapsedMs === 'number' && ev.elapsedMs > 180 ? ev.elapsedMs : 0;
+    const remainingMs = Math.max(1200, totalMs - elapsed + 420);
     runWheelAnimation(ev.extraSpins || 6, ev.stopAngleDeg || 0, remainingMs);
   };
 
@@ -1035,6 +1156,21 @@ export default function WheelScreen() {
         setWheelViewers(Array.isArray(ev.viewers) ? ev.viewers : []);
         return;
       }
+      if (ev.type === 'WHEEL_STATE_SYNC') {
+        const incomingMode: BillMode =
+          ev.billMode === '100' || ev.billMode === '50' || ev.billMode === '0' || ev.billMode === 'CUSTOM'
+            ? ev.billMode
+            : latestRef.current.billMode;
+        setBillMode(incomingMode);
+        if (ev.customPercent) setCustomPercent(ev.customPercent);
+        if (ev.weights && typeof ev.weights === 'object') setWeights(ev.weights);
+        if (Array.isArray(ev.excludedMembers)) setExcludedMembers(ev.excludedMembers);
+        if (ev.eventTitle || ev.eventId) {
+          setSelectedEventId(ev.eventId || '');
+          setSelectedEventTitle(ev.eventTitle || 'Kèo mới');
+        }
+        return;
+      }
       if (!isFocusedRef.current) {
         return;
       }
@@ -1043,12 +1179,48 @@ export default function WheelScreen() {
         showQuickToast(`${ev.actorName || 'Thành viên'} vừa thả ${ev.emoji}`);
         return;
       }
+      if (ev.type === 'WHEEL_END') {
+        pendingRemoteResultRef.current = false;
+        waitingForHostResultRef.current = false;
+        if (remoteResultFallbackRef.current) {
+          clearTimeout(remoteResultFallbackRef.current);
+          remoteResultFallbackRef.current = null;
+        }
+        setShowWinnerModal(false);
+        setSpinning(false);
+        isSpinningRef.current = false;
+        isSpinningSV.value = false;
+        realtimeManager.leaveWheelRoom(ev.groupId || selectedGroup.id);
+        setWheelViewers([]);
+        setIsLiveSession(false);
+        router.setParams({ live: undefined, liveTs: undefined });
+        showQuickToast(ev.message || 'Trưởng nhóm đã kết thúc phiên Live.');
+        return;
+      }
       if (ev.type === 'WHEEL_INVITE' && !isSpinningRef.current && ev.message) {
         showQuickToast(ev.message);
         return;
       }
-      if (ev.type === 'WHEEL_SPIN_RESULT' && !isSpinningRef.current && ev.message) {
-        showQuickToast(ev.message);
+      if (ev.type === 'WHEEL_SPIN_RESULT') {
+        pendingRemoteResultRef.current = false;
+        if (remoteResultFallbackRef.current) {
+          clearTimeout(remoteResultFallbackRef.current);
+          remoteResultFallbackRef.current = null;
+        }
+        if (waitingForHostResultRef.current) {
+          waitingForHostResultRef.current = false;
+          spawnReactionParticles('🎉', 3);
+          spawnReactionParticles('🔥', 2);
+          fireWinnerConfetti();
+          setShowWinnerModal(true);
+          setLiveToast(null);
+          playWin();
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+          return;
+        }
+        if (!isSpinningRef.current && ev.message) {
+          showQuickToast(ev.message);
+        }
         return;
       }
       if (ev.type === 'WHEEL_SPIN_START' && !isSpinningRef.current) {
@@ -1062,19 +1234,22 @@ export default function WheelScreen() {
     useCallback(() => {
       isFocusedRef.current = true;
       const gid = selectedGroup.id;
-      if (user && gid) {
+      if (isLiveSession && user && gid) {
         realtimeManager.joinWheelRoom({
           groupId: gid,
           userId: user.id,
           userName: user.name,
           avatarUrl: user.avatarUrl,
         });
-      }
-      if (gid && !isSpinningRef.current) {
-        const pending = realtimeManager.consumeRecentSpin(gid);
-        if (pending) {
-          applyRemoteSpin({ ...pending.event, elapsedMs: pending.elapsedMs });
+        if (!isSpinningRef.current) {
+          const pending = realtimeManager.consumeRecentSpin(gid);
+          if (pending) {
+            applyRemoteSpin({ ...pending.event, elapsedMs: pending.elapsedMs });
+          }
         }
+      } else if (gid) {
+        realtimeManager.leaveWheelRoom(gid);
+        setWheelViewers([]);
       }
       return () => {
         isFocusedRef.current = false;
@@ -1083,15 +1258,50 @@ export default function WheelScreen() {
         }
         setWheelViewers([]);
       };
-    }, [selectedGroup.id, user?.id, user?.name, user?.avatarUrl])
+    }, [isLiveSession, selectedGroup.id, user?.id, user?.name, user?.avatarUrl])
   );
 
+  const isGroupAdmin = useMemo(() => {
+    if (selectedGroup.id.startsWith('demo-')) return true;
+    if (!selectedGroup.memberDtos || selectedGroup.memberDtos.length === 0) return true;
+    const me = selectedGroup.memberDtos.find(
+      (m) =>
+        (user?.id && m.user?.id === user.id) ||
+        (user?.email && m.user?.email?.toLowerCase() === user.email.toLowerCase())
+    );
+    return me ? me.role === 'ADMIN' : false;
+  }, [selectedGroup, user?.id, user?.email]);
+
+  const isFunMode = wheelPurpose === 'fun';
+  const canControlWheel = isFunMode || (!isLiveSession && isGroupAdmin) || (isLiveSession && isGroupAdmin);
+
+  useEffect(() => {
+    if (isFunMode || !isLiveSession || !isGroupAdmin || selectedGroup.id.startsWith('demo-') || !isFocusedRef.current) return;
+    realtimeManager.sendWheelStateSync({
+      groupId: selectedGroup.id,
+      eventId: selectedEventId || undefined,
+      eventTitle: selectedEventTitle || 'Kèo mới',
+      excludedMembers,
+      weights,
+      billMode,
+      customPercent,
+    });
+  }, [isFunMode, isLiveSession, isGroupAdmin, selectedGroup.id, selectedEventId, selectedEventTitle, excludedMembers, weights, billMode, customPercent, wheelViewers.length]);
+
   const handleBroadcastInvite = () => {
+    if (!isGroupAdmin) {
+      showQuickToast('Chỉ trưởng nhóm mới có quyền mời live!');
+      return;
+    }
+    setWheelPurpose('bill');
+    setIsLiveSession(true);
     playSfx('pop');
     Haptics.selectionAsync().catch(() => { });
     realtimeManager.sendWheelInvite({
       groupId: selectedGroup.id,
       groupName: selectedGroup.name,
+      eventId: selectedEventId || undefined,
+      eventTitle: selectedEventTitle || 'Kèo mới',
       hostName: user?.name || 'Thành viên',
       hostAvatarUrl: user?.avatarUrl,
     });
@@ -1107,6 +1317,8 @@ export default function WheelScreen() {
           realtimeManager.sendWheelInvite({
             groupId: selectedGroup.id,
             groupName: selectedGroup.name,
+            eventId: selectedEventId || undefined,
+            eventTitle: selectedEventTitle || 'Kèo mới',
             hostName,
             hostAvatarUrl: user?.avatarUrl,
           });
@@ -1115,12 +1327,39 @@ export default function WheelScreen() {
       realtimeManager.sendWheelInvite({
         groupId: selectedGroup.id,
         groupName: selectedGroup.name,
+        eventId: selectedEventId || undefined,
+        eventTitle: selectedEventTitle || 'Kèo mới',
         hostName,
         hostAvatarUrl: user?.avatarUrl,
       });
     }
-    showQuickToast(`Đã gửi lời mời xem live đến nhóm ${selectedGroup.name}`);
+    showQuickToast(`Đã gửi lời mời "${selectedEventTitle}" đến nhóm ${selectedGroup.name}`);
     spawnReactionParticles('🔔', 1);
+  };
+
+  const handleMemberExitRoom = () => {
+    playSfx('pop');
+    Haptics.selectionAsync().catch(() => { });
+    realtimeManager.leaveWheelRoom(selectedGroup.id);
+    setWheelViewers([]);
+    setIsLiveSession(false);
+    router.setParams({ live: undefined, liveTs: undefined });
+    showQuickToast('Đã rời phòng Live • Bạn có thể quay tự do');
+  };
+
+  const handleAdminEndSession = () => {
+    if (!isGroupAdmin) return;
+    playSfx('pop');
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+    setShowWinnerModal(false);
+    setSpinning(false);
+    isSpinningRef.current = false;
+    isSpinningSV.value = false;
+    realtimeManager.sendWheelEnd(selectedGroup.id, user?.name || 'Trưởng nhóm');
+    setWheelViewers([]);
+    setIsLiveSession(false);
+    router.setParams({ live: undefined, liveTs: undefined });
+    showQuickToast('Đã kết thúc phiên Live • Quay về chế độ tự do');
   };
 
   const handleQuickEmote = (emoji: string) => {
@@ -1135,7 +1374,32 @@ export default function WheelScreen() {
     });
   };
 
+  const eventLockReason = useMemo(
+    () => (isFunMode ? null : getGroupLockReason(selectedGroup.id, selectedEventId || selectedEventTitle)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isFunMode, selectedGroup.id, selectedEventId, selectedEventTitle, lockVersion]
+  );
+
   const handleSpin = () => {
+    if (!canControlWheel) {
+      playSfx('pop');
+      showQuickToast(
+        isLiveSession
+          ? 'Đang xem Live • Chỉ trưởng nhóm mới có quyền quay!'
+          : 'Bạn là thành viên ở nhóm này • Chuyển sang "Quay vui" để quay tự do!'
+      );
+      return;
+    }
+    if (eventLockReason) {
+      playSfx('pop');
+      showQuickToast(`${eventLockReason} • Bấm "Mở kèo mới" để quay lượt khác!`);
+      return;
+    }
+    if (!hasEnoughViewers) {
+      playSfx('pop');
+      showQuickToast('Cần ít nhất 1 thành viên vào xem mới có thể quay Live!');
+      return;
+    }
     if (isSpinningRef.current) return;
     isRemoteSpinRef.current = false;
     remoteWinnerRef.current = null;
@@ -1146,19 +1410,24 @@ export default function WheelScreen() {
     const normalized = (360 - (stopAngleDeg % 360)) % 360;
     const activeSegments = buildWheelSegments(activeMembers, weights, sliceColors);
     const hit = activeSegments.find((s) => normalized >= s.start && normalized < s.end) || activeSegments[0];
-    sendWheelSpinStart({
-      groupId: selectedGroup.id,
-      groupName: selectedGroup.name,
-      hostAvatarUrl: user?.avatarUrl,
-      spinnerName: user?.name || 'Thành viên',
-      billMode,
-      customPercent,
-      winnerName: hit.name,
-      extraSpins: extraTurns,
-      stopAngleDeg,
-      durationMs: spinDurationMs,
-      weights,
-    });
+    if (!isFunMode && isLiveSession) {
+      sendWheelSpinStart({
+        groupId: selectedGroup.id,
+        groupName: selectedGroup.name,
+        eventId: selectedEventId || undefined,
+        eventTitle: selectedEventTitle || 'Kèo mới',
+        hostAvatarUrl: user?.avatarUrl,
+        spinnerName: user?.name || 'Thành viên',
+        billMode,
+        customPercent,
+        winnerName: hit.name,
+        extraSpins: extraTurns,
+        stopAngleDeg,
+        durationMs: spinDurationMs,
+        weights,
+        excludedMembers,
+      });
+    }
     runWheelAnimation(extraTurns, stopAngleDeg, spinDurationMs);
   };
 
@@ -1182,10 +1451,28 @@ export default function WheelScreen() {
       }));
   }, [selectedGroup]);
 
+  const uniqueViewers = useMemo(() => {
+    const map = new Map<string, WheelViewer>();
+    for (const v of wheelViewers) {
+      const key = v.userId || v.name.trim().toLowerCase();
+      if (!map.has(key)) map.set(key, v);
+    }
+    return Array.from(map.values());
+  }, [wheelViewers]);
+
+  const otherViewers = useMemo(() => {
+    return uniqueViewers.filter((v) => {
+      if (user?.id && v.userId === user.id) return false;
+      if (user?.name && v.name.trim().toLowerCase() === user.name.trim().toLowerCase()) return false;
+      return true;
+    });
+  }, [uniqueViewers, user?.id, user?.name]);
+
+  const hasEnoughViewers = isFunMode || !isLiveSession || selectedGroup.id.startsWith('demo-') || otherViewers.length >= 1;
+
   const liveViewerCount = useMemo(() => {
-    const uniqueNames = new Set(wheelViewers.map((v) => v.name.trim().toLowerCase()));
-    return Math.max(uniqueNames.size, wsConnected ? 1 : 0);
-  }, [wheelViewers, wsConnected]);
+    return Math.max(uniqueViewers.length, wsConnected ? 1 : 0);
+  }, [uniqueViewers, wsConnected]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -1215,12 +1502,12 @@ export default function WheelScreen() {
                 <Animated.View
                   style={[
                     styles.onlineDot,
-                    { backgroundColor: wsConnected ? '#2DD4BF' : '#F59E0B' },
+                    { backgroundColor: isLiveSession ? (wsConnected ? '#2DD4BF' : '#F59E0B') : '#94A3B8' },
                     liveDotAnimStyle,
                   ]}
                 />
                 <Text style={[styles.groupPillText, { color: colors.text }]} numberOfLines={1}>
-                  {selectedGroup.name} ({activeMembers.length}/{selectedGroup.members.length})
+                  {selectedGroup.name} • {selectedEventTitle}
                 </Text>
                 <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
               </Pressable>
@@ -1264,11 +1551,30 @@ export default function WheelScreen() {
             </View>
           </View>
 
-          {/* Option C Centered Title + Excluded Members Quick Restore Pill */}
+          {/* Option C Centered Title + Mode Switch + Excluded Members Quick Restore Pill */}
           <View style={styles.centerTitleBlock}>
             <Text style={[styles.pageTitle, { color: colors.text, textAlign: 'center' }]}>
               Vòng quay may mắn
             </Text>
+
+            <View style={{ width: '100%', maxWidth: 270, alignSelf: 'center', marginTop: 4 }}>
+              <LucianSegmentedControl<WheelPurpose>
+                compact
+                accent="violet"
+                style={{ backgroundColor: colors.card, borderColor: colors.border }}
+                value={wheelPurpose}
+                onChange={(next) => {
+                  setWheelPurpose(next);
+                  if (next === 'fun') {
+                    setIsLiveSession(false);
+                  }
+                }}
+                options={[
+                  { value: 'fun', label: 'Quay vui', icon: 'sparkles-outline' },
+                  { value: 'bill', label: 'Chia bill / Live', icon: 'receipt-outline' },
+                ]}
+              />
+            </View>
             {excludedMembers.length > 0 ? (
               <Pressable
                 sfx="pop"
@@ -1295,6 +1601,97 @@ export default function WheelScreen() {
               <Text style={[styles.pageSub, { color: colors.champagne600, textAlign: 'center' }]} numberOfLines={1}>
                 {liveToast || 'Đang quay trực tiếp...'}
               </Text>
+            ) : null}
+
+            {/* Live Room Viewer Avatars Strip (ONLY shown when Live session is active) */}
+            {isLiveSession ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                alignSelf: 'center',
+                paddingHorizontal: 12,
+                paddingVertical: 5,
+                borderRadius: 99,
+                borderWidth: 1,
+                borderColor: hasEnoughViewers
+                  ? isDark
+                    ? 'rgba(45, 212, 191, 0.28)'
+                    : 'rgba(0, 168, 126, 0.25)'
+                  : colors.border,
+                backgroundColor: colors.card,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                {(uniqueViewers.length > 0
+                  ? uniqueViewers.slice(0, 5)
+                  : user
+                    ? [{ sessionId: 'me', userId: user.id, name: user.name, avatarUrl: user.avatarUrl }]
+                    : []
+                ).map((viewer) => {
+                  const shortName = viewer.name.trim().split(/\s+/).slice(-1)[0];
+                  return (
+                    <View
+                      key={viewer.userId || viewer.sessionId}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                    >
+                      <View style={{ position: 'relative' }}>
+                        <UserAvatar
+                          name={viewer.name}
+                          avatarUrl={viewer.avatarUrl}
+                          size={22}
+                          radius={11}
+                          fontSize={10}
+                        />
+                        <View
+                          style={{
+                            position: 'absolute',
+                            right: -1,
+                            bottom: -1,
+                            width: 7,
+                            height: 7,
+                            borderRadius: 4,
+                            backgroundColor: '#2DD4BF',
+                            borderWidth: 1,
+                            borderColor: colors.card,
+                          }}
+                        />
+                      </View>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }}>
+                        {shortName}
+                      </Text>
+                    </View>
+                  );
+                })}
+                {uniqueViewers.length > 5 ? (
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: colors.champagne600 }}>
+                    +{uniqueViewers.length - 5}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View
+                style={{
+                  width: 1,
+                  height: 12,
+                  backgroundColor: colors.border,
+                }}
+              />
+
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: hasEnoughViewers ? colors.primary : colors.warning,
+                }}
+              >
+                {hasEnoughViewers
+                  ? `${liveViewerCount} đang xem`
+                  : 'Chờ thành viên vào'}
+              </Text>
+            </View>
             ) : null}
           </View>
 
@@ -1435,11 +1832,22 @@ export default function WheelScreen() {
                           backgroundColor: isDark ? 'rgba(64, 62, 108, 0.88)' : '#7C3AED',
                           borderWidth: 1,
                           borderColor: isDark ? 'rgba(255, 255, 255, 0.48)' : 'rgba(255, 255, 255, 0.38)',
+                          opacity: canControlWheel && (!hasEnoughViewers || !!eventLockReason) && !spinning ? 0.65 : 1,
                         },
                       ]}
                     >
                       <ShimmerSweep width={68} delayMs={1800} />
-                      <Text style={styles.medallionText}>{spinning ? '...' : 'QUAY'}</Text>
+                      <Text style={styles.medallionText}>
+                        {spinning
+                          ? '...'
+                          : !canControlWheel
+                            ? 'LIVE'
+                            : eventLockReason
+                              ? 'XONG'
+                              : !hasEnoughViewers
+                                ? 'CHỜ'
+                                : 'QUAY'}
+                      </Text>
                     </View>
                   </Pressable>
                 </Animated.View>
@@ -1447,72 +1855,181 @@ export default function WheelScreen() {
             </View>
           </View>
 
-          {/* Option C Single-Row Bottom Control Bar: Lucian Sliding Pill + Shimmer Invite Button */}
+          {/* Option C Single-Row Bottom Control Bar: Admin Controls OR Viewer Read-only Pill */}
           <Animated.View
             entering={FadeInDown.duration(220).springify()}
             layout={LinearTransition.springify()}
             style={styles.bottomControlsWrap}
           >
-            <View style={styles.singleBarRow}>
-              <LucianSegmentedControl<BillMode>
-                compact
-                accent="glass"
-                style={{ flex: 1, backgroundColor: colors.card, borderColor: colors.border }}
-                value={billMode}
-                onChange={setBillMode}
-                options={[
-                  { value: '100', label: '100%' },
-                  { value: '50', label: '50%' },
-                  { value: '0', label: '0%' },
-                  { value: 'CUSTOM', label: 'Tuỳ chỉnh' },
+            {isFunMode ? null : canControlWheel && eventLockReason ? (
+              <View
+                style={[
+                  styles.singleBarRow,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.primaryBorder,
+                    borderWidth: 1,
+                    borderRadius: 15,
+                    paddingVertical: 10,
+                    paddingHorizontal: 14,
+                    justifyContent: 'space-between',
+                  },
                 ]}
-              />
-
-              <LucianButton
-                compact
-                variant="violet"
-                label="Mời live"
-                onPress={handleBroadcastInvite}
-              />
-            </View>
-
-            {billMode === 'CUSTOM' ? (
-              <View style={[styles.stepperRow, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 14, paddingVertical: 8, paddingHorizontal: 12 }]}>
-                <Text style={[styles.stepperLabel, { color: colors.textMuted }]}>Mức chịu bill:</Text>
-                <View style={[styles.stepperBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
-                  <Pressable
-                    style={[styles.stepBtn, { backgroundColor: colors.cardSolid }]}
-                    onPress={() => stepCustomPct(-5)}
-                  >
-                    <Text style={[styles.stepBtnText, { color: colors.text }]}>−</Text>
-                  </Pressable>
-                  <View style={styles.stepInputWrap}>
-                    <TextInput
-                      style={[styles.stepInput, { color: colors.champagne600 }]}
-                      keyboardType="numeric"
-                      maxLength={3}
-                      value={customPercent}
-                      onChangeText={(t) => setCustomPercent(t.replace(/[^0-9]/g, ''))}
-                    />
-                    <Text style={[styles.stepPct, { color: colors.textMuted }]}>%</Text>
-                  </View>
-                  <Pressable
-                    style={[styles.stepBtn, { backgroundColor: colors.cardSolid }]}
-                    onPress={() => stepCustomPct(5)}
-                  >
-                    <Text style={[styles.stepBtnText, { color: colors.text }]}>+</Text>
-                  </Pressable>
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.primary }}>
+                    {eventLockReason}
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
+                    Không thể quay hoặc chia lại sự kiện đã chốt
+                  </Text>
                 </View>
+                <LucianButton
+                  compact
+                  variant="violet"
+                  icon="refresh"
+                  label="Mở kèo mới"
+                  onPress={() => {
+                    unlockGroupEvent(selectedGroup.id, selectedEventId || selectedEventTitle);
+                    setSelectedEventId('');
+                    setSelectedEventTitle('Kèo mới');
+                    setExcludedMembers([]);
+                    setWinner(null);
+                    showQuickToast('Đã mở kèo mới cho nhóm!');
+                  }}
+                />
               </View>
-            ) : null}
+            ) : canControlWheel ? (
+              <>
+                <LucianSegmentedControl<BillMode>
+                  compact
+                  accent="glass"
+                  style={{ width: '100%', backgroundColor: colors.card, borderColor: colors.border }}
+                  value={billMode}
+                  onChange={setBillMode}
+                  options={[
+                    { value: '100', label: '100%' },
+                    { value: '50', label: '50%' },
+                    { value: '0', label: '0%' },
+                    { value: 'CUSTOM', label: 'Tuỳ chỉnh' },
+                  ]}
+                />
+
+                {isGroupAdmin ? (
+                  <View style={styles.singleBarRow}>
+                    <LucianButton
+                      compact
+                      variant="violet"
+                      icon="radio-outline"
+                      label={isLiveSession ? 'Mời thêm' : 'Mời live'}
+                      style={{ flex: 1 }}
+                      onPress={handleBroadcastInvite}
+                    />
+
+                    {isLiveSession ? (
+                      <LucianButton
+                        compact
+                        variant="danger"
+                        icon="stop-circle-outline"
+                        label="Kết thúc"
+                        style={{ flex: 1 }}
+                        onPress={handleAdminEndSession}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {billMode === 'CUSTOM' ? (
+                  <View style={[styles.stepperRow, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 14, paddingVertical: 8, paddingHorizontal: 12 }]}>
+                    <Text style={[styles.stepperLabel, { color: colors.textMuted }]}>Mức chịu bill:</Text>
+                    <View style={[styles.stepperBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                      <Pressable
+                        style={[styles.stepBtn, { backgroundColor: colors.cardSolid }]}
+                        onPress={() => stepCustomPct(-5)}
+                      >
+                        <Text style={[styles.stepBtnText, { color: colors.text }]}>−</Text>
+                      </Pressable>
+                      <View style={styles.stepInputWrap}>
+                        <TextInput
+                          style={[styles.stepInput, { color: colors.champagne600 }]}
+                          keyboardType="numeric"
+                          maxLength={3}
+                          value={customPercent}
+                          onChangeText={(t) => setCustomPercent(t.replace(/[^0-9]/g, ''))}
+                        />
+                        <Text style={[styles.stepPct, { color: colors.textMuted }]}>%</Text>
+                      </View>
+                      <Pressable
+                        style={[styles.stepBtn, { backgroundColor: colors.cardSolid }]}
+                        onPress={() => stepCustomPct(5)}
+                      >
+                        <Text style={[styles.stepBtnText, { color: colors.text }]}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <View
+                style={[
+                  styles.singleBarRow,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                    borderRadius: 15,
+                    paddingVertical: 10,
+                    paddingHorizontal: 14,
+                    justifyContent: 'space-between',
+                  },
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
+                    {isLiveSession ? (
+                      <>
+                        Mức chịu bill:{' '}
+                        <Text style={{ color: colors.primary, fontWeight: '800' }}>{activePercentShort}</Text>
+                      </>
+                    ) : (
+                      'Bạn là thành viên ở nhóm này'
+                    )}
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.champagne600 }}>
+                    {isLiveSession
+                      ? 'Chế độ xem • Thả cảm xúc bên dưới 👇'
+                      : 'Chỉ Trưởng nhóm mới Chia bill / Mở Live ở nhóm này'}
+                  </Text>
+                </View>
+                {isLiveSession ? (
+                  <LucianButton
+                    compact
+                    variant="danger"
+                    icon="exit-outline"
+                    label="Rời phòng"
+                    onPress={handleMemberExitRoom}
+                  />
+                ) : (
+                  <LucianButton
+                    compact
+                    variant="violet"
+                    icon="sparkles-outline"
+                    label="Sang Quay vui"
+                    onPress={() => setWheelPurpose('fun')}
+                  />
+                )}
+              </View>
+            )}
           </Animated.View>
 
-          {/* Frameless Quick Emote Row */}
-          <View style={styles.framelessEmoteRow}>
-            {QUICK_EMOTES.map((emoji) => (
-              <SpringEmoteButton key={emoji} emoji={emoji} onPress={() => handleQuickEmote(emoji)} />
-            ))}
-          </View>
+          {/* Frameless Quick Emote Row (only in Bill / Live mode) */}
+          {!isFunMode ? (
+            <View style={styles.framelessEmoteRow}>
+              {QUICK_EMOTES.map((emoji) => (
+                <SpringEmoteButton key={emoji} emoji={emoji} onPress={() => handleQuickEmote(emoji)} />
+              ))}
+            </View>
+          ) : null}
         </ScrollView>
 
         {/* Group Picker Modal Sheet */}
@@ -1526,7 +2043,7 @@ export default function WheelScreen() {
               onPress={() => { }}
             >
               <View style={styles.sheetHeader}>
-                <Text style={[styles.sheetTitle, { color: colors.text }]}>Chọn nhóm để quay</Text>
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>Chọn nhóm & Sự kiện</Text>
                 <Pressable hitSlop={8} onPress={() => setShowGroupSheet(false)}>
                   <Ionicons name="close-circle" size={24} color={colors.textLight} />
                 </Pressable>
@@ -1535,6 +2052,18 @@ export default function WheelScreen() {
               <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetList}>
                 {wheelGroups.map((g) => {
                   const active = g.id === selectedGroupId;
+                  const meInGroup = g.memberDtos?.find(
+                    (m) =>
+                      (user?.id && m.user?.id === user.id) ||
+                      (user?.email && m.user?.email?.toLowerCase() === user.email.toLowerCase())
+                  );
+                  const roleLabel = g.id.startsWith('demo-')
+                    ? 'Demo'
+                    : meInGroup?.role === 'ADMIN'
+                      ? 'Trưởng nhóm'
+                      : meInGroup
+                        ? 'Thành viên'
+                        : null;
                   return (
                     <Pressable
                       key={g.id}
@@ -1561,6 +2090,17 @@ export default function WheelScreen() {
                         >
                           {g.name}
                         </Text>
+                        {roleLabel ? (
+                          <Text
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: '700',
+                              color: meInGroup?.role === 'ADMIN' ? colors.primary : colors.textMuted,
+                            }}
+                          >
+                            • {roleLabel}
+                          </Text>
+                        ) : null}
                       </View>
                       <View
                         style={[
@@ -1575,6 +2115,106 @@ export default function WheelScreen() {
                     </Pressable>
                   );
                 })}
+
+                <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+                  <Text style={[styles.sheetSubLabel, { color: colors.text, marginBottom: 8 }]}>
+                    Sự kiện / Cuộc vui của {selectedGroup.name}
+                  </Text>
+
+                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                    <TextInput
+                      style={{
+                        flex: 1,
+                        height: 40,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        backgroundColor: colors.surfaceSubtle,
+                        paddingHorizontal: 12,
+                        fontSize: 13,
+                        fontWeight: '600',
+                        color: colors.text,
+                      }}
+                      placeholder="Tên kèo mới (vd: Trà sữa chiều)..."
+                      placeholderTextColor={colors.textMuted}
+                      value={newEventInput}
+                      onChangeText={setNewEventInput}
+                    />
+                    <LucianButton
+                      compact
+                      variant="primary"
+                      label="Chọn"
+                      onPress={() => {
+                        const title = newEventInput.trim() || 'Kèo mới';
+                        setNewEventInput('');
+                        handleSelectEvent('', title);
+                      }}
+                    />
+                  </View>
+
+                  <Pressable
+                    style={[
+                      styles.groupOptionRow,
+                      {
+                        backgroundColor: !selectedEventId && selectedEventTitle === 'Kèo mới' ? colors.champagne100 : colors.surfaceSubtle,
+                        borderColor: !selectedEventId && selectedEventTitle === 'Kèo mới' ? colors.cardDark : colors.border,
+                        marginBottom: 6,
+                      },
+                    ]}
+                    onPress={() => handleSelectEvent('', 'Kèo mới')}
+                  >
+                    <View style={styles.groupOptionLeft}>
+                      <Ionicons
+                        name={!selectedEventId && selectedEventTitle === 'Kèo mới' ? 'sparkles' : 'add-circle-outline'}
+                        size={17}
+                        color={!selectedEventId && selectedEventTitle === 'Kèo mới' ? colors.champagne600 : colors.textMuted}
+                      />
+                      <Text style={[styles.groupOptionName, { color: colors.text }]}>
+                        Kèo mới (Chưa tạo bill)
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  {groupEvents.map((ev) => {
+                    const isEvActive = (selectedEventId && selectedEventId === ev.id) || (!selectedEventId && selectedEventTitle === ev.title);
+                    const evLocked = Boolean(getGroupLockReason(selectedGroup.id, ev.id || ev.title));
+                    return (
+                      <Pressable
+                        key={ev.id}
+                        style={[
+                          styles.groupOptionRow,
+                          {
+                            backgroundColor: isEvActive ? colors.champagne100 : colors.surfaceSubtle,
+                            borderColor: isEvActive ? colors.cardDark : colors.border,
+                            marginBottom: 6,
+                            opacity: evLocked ? 0.65 : 1,
+                          },
+                        ]}
+                        onPress={() => handleSelectEvent(ev.id, ev.title)}
+                      >
+                        <View style={styles.groupOptionLeft}>
+                          <Ionicons
+                            name={evLocked ? 'lock-closed' : isEvActive ? 'radio-button-on' : 'calendar-outline'}
+                            size={16}
+                            color={evLocked ? colors.textMuted : isEvActive ? colors.champagne600 : colors.textLight}
+                          />
+                          <Text
+                            style={[
+                              styles.groupOptionName,
+                              { color: isEvActive ? colors.champagne600 : colors.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {ev.title}
+                          </Text>
+                        </View>
+                        {evLocked ? (
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>Đã chốt</Text>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </ScrollView>
 
               <LucianButton
@@ -1654,6 +2294,43 @@ export default function WheelScreen() {
                       { value: 'light', label: 'Sáng (Mint–Tím)', icon: 'sunny' },
                       { value: 'dark', label: 'Tối (Twilight)', icon: 'moon' },
                     ]}
+                  />
+                </View>
+
+                {/* Live Session Toggle */}
+                <View style={[styles.settingRowInline, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <View
+                      style={[
+                        styles.soundIconBadge,
+                        { backgroundColor: isLiveSession ? colors.primaryLight : 'rgba(148,163,184,0.12)' },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isLiveSession ? 'radio' : 'radio-outline'}
+                        size={18}
+                        color={isLiveSession ? colors.primary : colors.textMuted}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>
+                        Phiên quay Live (Đồng bộ nhiều máy)
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
+                        Tắt để ai cũng quay tự do 1 máy; bật khi xem trực tiếp cùng nhóm
+                      </Text>
+                    </View>
+                  </View>
+                  <LucianToggle
+                    value={isLiveSession}
+                    onValueChange={(val) => {
+                      setIsLiveSession(val);
+                      showQuickToast(
+                        val
+                          ? 'Đã bật phiên Live • Sẵn sàng đồng bộ nhóm!'
+                          : 'Đã tắt Live • Quay tự do trên 1 máy!'
+                      );
+                    }}
                   />
                 </View>
 
@@ -1825,81 +2502,157 @@ export default function WheelScreen() {
                 ]}
               >
                 <Text style={[styles.stakePillText, { color: colors.text }]}>
-                  Mức chịu bill: {activePercentShort} • Còn {activeMembers.length} người trên vòng
+                  {isFunMode
+                    ? `Chế độ Quay vui • Còn ${activeMembers.length} người trên vòng`
+                    : `Mức chịu bill: ${activePercentShort} • Còn ${activeMembers.length} người trên vòng`}
                 </Text>
               </View>
 
-              {/* Post-Spin Decision Stack: 1. Split Bill Now | 2. Eliminate Winner & Spin Remaining | 3. Keep All & Spin Again */}
-              <View style={styles.winnerDecisionStack}>
+              {/* Post-Spin Decision Stack: Fun Mode vs Bill/Live Host vs Viewer */}
+              {!isFunMode && canControlWheel && eventLockReason ? (
+              <View
+                style={[
+                  styles.singleBarRow,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.primaryBorder,
+                    borderWidth: 1,
+                    borderRadius: 15,
+                    paddingVertical: 10,
+                    paddingHorizontal: 14,
+                    justifyContent: 'space-between',
+                  },
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.primary }}>
+                    {eventLockReason}
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
+                    Không thể quay hoặc chia lại sự kiện đã chốt
+                  </Text>
+                </View>
                 <LucianButton
-                  variant="primary"
-                  icon="receipt-outline"
-                  iconRight="arrow-forward"
-                  label="Chia bill ngay"
+                  compact
+                  variant="violet"
+                  icon="refresh"
+                  label="Mở kèo mới"
                   onPress={() => {
-                    const winnerPctNum =
-                      billMode === '100'
-                        ? 100
-                        : billMode === '50'
-                          ? 50
-                          : billMode === '0'
-                            ? 0
-                            : Math.max(0, Math.min(100, parseFloat(customPercent || '0') || 0));
-                    setShowWinnerModal(false);
-                    router.push({
-                      pathname: '/(tabs)/add',
-                      params: {
-                        wheelGroupId: selectedGroup.id,
-                        wheelGroupName: selectedGroup.name,
-                        wheelMembersJson: JSON.stringify(selectedGroup.members),
-                        wheelActiveMembersJson: JSON.stringify(activeMembers),
-                        wheelWinner: winner || '',
-                        wheelWinnerPercent: String(winnerPctNum),
-                        wheelTs: String(Date.now()),
-                      },
-                    });
+                    unlockGroupEvent(selectedGroup.id, selectedEventId || selectedEventTitle);
+                    setSelectedEventId('');
+                    setSelectedEventTitle('Kèo mới');
+                    setExcludedMembers([]);
+                    setWinner(null);
+                    showQuickToast('Đã mở kèo mới cho nhóm!');
                   }}
                 />
+              </View>
+            ) : canControlWheel ? (
+                <View style={styles.winnerDecisionStack}>
+                  {!isFunMode ? (
+                    <LucianButton
+                      variant="primary"
+                      icon="receipt-outline"
+                      iconRight="arrow-forward"
+                      label="Chia bill ngay"
+                      onPress={() => {
+                        const winnerPctNum =
+                          billMode === '100'
+                            ? 100
+                            : billMode === '50'
+                              ? 50
+                              : billMode === '0'
+                                ? 0
+                                : Math.max(0, Math.min(100, parseFloat(customPercent || '0') || 0));
+                        setShowWinnerModal(false);
+                        router.push({
+                          pathname: '/(tabs)/add',
+                          params: {
+                            wheelGroupId: selectedGroup.id,
+                            wheelGroupName: selectedGroup.name,
+                            wheelEventId: selectedEventId,
+                            wheelEventTitle: selectedEventTitle,
+                            wheelMembersJson: JSON.stringify(selectedGroup.members),
+                            wheelActiveMembersJson: JSON.stringify(activeMembers),
+                            wheelWinner: winner || '',
+                            wheelWinnerPercent: String(winnerPctNum),
+                            wheelTs: String(Date.now()),
+                          },
+                        });
+                      }}
+                    />
+                  ) : null}
 
-                {activeMembers.length > 1 && winner ? (
-                  <LucianButton
-                    variant="violet"
-                    icon="person-remove-outline"
-                    label={`Loại ${winner.trim().split(/\s+/).slice(-1)[0]} & Quay tiếp (${activeMembers.length - 1} người)`}
-                    onPress={handleEliminateAndSpinNext}
-                  />
-                ) : excludedMembers.length > 0 ? (
-                  <LucianButton
-                    variant="violet"
-                    icon="refresh"
-                    label={`Khôi phục đủ ${selectedGroup.members.length} người & Quay mới`}
-                    onPress={() => {
-                      setExcludedMembers([]);
-                      setShowWinnerModal(false);
-                    }}
-                  />
-                ) : null}
+                  {!isFunMode && billMode === '100' && winner ? (
+                    <LucianButton
+                      variant="glass"
+                      icon="checkmark-done-circle-outline"
+                      label="Chốt kèo (Tự trả hết, không ghi nợ)"
+                      onPress={() => {
+                        playSfx('success');
+                        markGroupEventCompleted(
+                          selectedGroup.id,
+                          null,
+                          `${winner} tự trả 100% (Không ghi nợ)`,
+                          selectedEventId || selectedEventTitle
+                        );
+                        setShowWinnerModal(false);
+                        showQuickToast(`Đã chốt "${selectedEventTitle}" • ${winner} tự trả hết!`);
+                      }}
+                    />
+                  ) : null}
 
-                <View style={styles.winnerSecondaryRow}>
+                  {activeMembers.length > 1 && winner ? (
+                    <LucianButton
+                      variant="violet"
+                      icon="person-remove-outline"
+                      label={`Loại ${winner.trim().split(/\s+/).slice(-1)[0]} & Quay tiếp (${activeMembers.length - 1} người)`}
+                      onPress={handleEliminateAndSpinNext}
+                    />
+                  ) : excludedMembers.length > 0 ? (
+                    <LucianButton
+                      variant="violet"
+                      icon="refresh"
+                      label={`Khôi phục đủ ${selectedGroup.members.length} người & Quay mới`}
+                      onPress={() => {
+                        setExcludedMembers([]);
+                        setShowWinnerModal(false);
+                      }}
+                    />
+                  ) : null}
+
+                  <View style={styles.winnerSecondaryRow}>
+                    <LucianButton
+                      compact
+                      variant="glass"
+                      icon="sync-outline"
+                      label="Giữ nguyên & Quay lại"
+                      style={{ flex: 1 }}
+                      onPress={() => {
+                        setShowWinnerModal(false);
+                        setTimeout(() => handleSpin(), 180);
+                      }}
+                    />
+                    <LucianButton
+                      compact
+                      variant="glass"
+                      label="Đóng"
+                      onPress={() => setShowWinnerModal(false)}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.winnerDecisionStack}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textMuted, textAlign: 'center' }}>
+                    Trưởng nhóm sẽ quyết định chia bill hoặc quay tiếp
+                  </Text>
                   <LucianButton
-                    compact
-                    variant="glass"
-                    icon="sync-outline"
-                    label="Giữ nguyên & Quay lại"
-                    style={{ flex: 1 }}
-                    onPress={() => {
-                      setShowWinnerModal(false);
-                      setTimeout(() => handleSpin(), 180);
-                    }}
-                  />
-                  <LucianButton
-                    compact
                     variant="glass"
                     label="Đóng"
                     onPress={() => setShowWinnerModal(false)}
                   />
                 </View>
-              </View>
+              )}
             </Animated.View>
           </View>
         </Modal>
