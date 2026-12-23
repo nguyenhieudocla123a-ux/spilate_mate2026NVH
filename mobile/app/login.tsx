@@ -5,6 +5,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -111,6 +112,117 @@ function extractFriendlyError(err: unknown, fallback: string): string {
   return err.message || fallback;
 }
 
+const COMMON_WEAK_PASSWORDS = new Set([
+  '12345678',
+  '123456789',
+  '1234567890',
+  'password',
+  'password1',
+  'password123',
+  'qwerty123',
+  'abc12345',
+  'iloveyou1',
+  'admin123',
+  'splitmate123',
+]);
+
+function evaluatePassword(pw: string) {
+  const hasMinLen = pw.length >= 8 && pw.length <= 72;
+  const hasLetterAndNumber = /[A-Za-z]/.test(pw) && /\d/.test(pw);
+  const hasBonus = /[A-Z]/.test(pw) && /[^A-Za-z0-9]/.test(pw);
+  const isCommon = COMMON_WEAK_PASSWORDS.has(pw.trim().toLowerCase());
+  const isValid = hasMinLen && hasLetterAndNumber && !isCommon;
+
+  let score = 0;
+  if (pw.length > 0) {
+    if (hasMinLen) score += 1;
+    if (hasLetterAndNumber) score += 1;
+    if (hasBonus || /[A-Z]/.test(pw) || /[^A-Za-z0-9]/.test(pw)) score += 1;
+    if (isCommon) score = 1;
+  }
+
+  const label =
+    pw.length === 0
+      ? ''
+      : isCommon
+        ? 'Quá dễ đoán'
+        : score >= 3 && hasMinLen && hasLetterAndNumber
+          ? 'Mạnh'
+          : score >= 2 && hasMinLen
+            ? 'Trung bình'
+            : 'Yếu';
+
+  const color =
+    score >= 3 && isValid
+      ? '#10B981'
+      : score >= 2 && !isCommon
+        ? '#F59E0B'
+        : '#EF4444';
+
+  return { hasMinLen, hasLetterAndNumber, hasBonus, isCommon, isValid, score, label, color };
+}
+
+function PasswordStrengthMeter({
+  password,
+  textMuted,
+  trackBg,
+}: {
+  password: string;
+  textMuted: string;
+  trackBg: string;
+}) {
+  if (!password) return null;
+  const check = evaluatePassword(password);
+  const activeBars = check.isCommon ? 1 : Math.max(1, check.score);
+
+  const items = [
+    { ok: check.hasMinLen, label: '8+ ký tự' },
+    { ok: check.hasLetterAndNumber, label: 'Chữ & số' },
+    { ok: check.hasBonus, label: 'Hoa & ký tự đặc biệt' },
+  ];
+
+  return (
+    <View style={{ gap: 6, marginTop: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flex: 1, flexDirection: 'row', gap: 4 }}>
+          {[1, 2, 3].map((step) => (
+            <View
+              key={step}
+              style={{
+                flex: 1,
+                height: 4,
+                borderRadius: 99,
+                backgroundColor: step <= activeBars ? check.color : trackBg,
+              }}
+            />
+          ))}
+        </View>
+        <Text style={{ fontSize: 11, fontWeight: '700', color: check.color, minWidth: 68, textAlign: 'right' }}>
+          {check.label}
+        </Text>
+      </View>
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        {items.map((it) => (
+          <View key={it.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: it.ok ? '#10B981' : trackBg,
+              }}
+            />
+            <Text style={{ fontSize: 11, color: it.ok ? '#10B981' : textMuted, fontWeight: it.ok ? '600' : '400' }}>
+              {it.label}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export default function LoginScreen() {
   const router = useRouter();
   const { signIn, signUp, signInGoogle } = useAuth();
@@ -121,6 +233,7 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [authMood, setAuthMood] = useState<MascotMood>('idle');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
@@ -333,9 +446,14 @@ export default function LoginScreen() {
   };
 
   const handleResetPassword = async () => {
-    if (newPassword.length < 6) {
+    const pwCheck = evaluatePassword(newPassword);
+    if (!pwCheck.isValid) {
       setForgotMood('error');
-      setForgotMsg('Mật khẩu mới cần tối thiểu 6 ký tự.');
+      setForgotMsg(
+        pwCheck.isCommon
+          ? 'Mật khẩu quá dễ đoán, vui lòng chọn mật khẩu khác.'
+          : 'Mật khẩu mới cần 8–72 ký tự, gồm ít nhất 1 chữ cái và 1 chữ số.'
+      );
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -366,6 +484,23 @@ export default function LoginScreen() {
     if (!email.trim() || !password.trim() || (isRegister && !name.trim())) {
       setAuthMood('error');
       setAuthMsg('Vui lòng điền đầy đủ họ tên, email và mật khẩu.');
+      return;
+    }
+    if (isRegister) {
+      const pwCheck = evaluatePassword(password);
+      if (!pwCheck.isValid) {
+        setAuthMood('error');
+        setAuthMsg(
+          pwCheck.isCommon
+            ? 'Mật khẩu quá dễ đoán, vui lòng chọn mật khẩu khác.'
+            : 'Mật khẩu cần 8–72 ký tự, gồm ít nhất 1 chữ cái và 1 chữ số.'
+        );
+        return;
+      }
+    }
+    if (isRegister && !acceptedTerms) {
+      setAuthMood('error');
+      setAuthMsg('Vui lòng tích đồng ý với Điều khoản sử dụng & Chính sách bảo mật.');
       return;
     }
     try {
@@ -742,7 +877,13 @@ export default function LoginScreen() {
                     />
                   </Pressable>
                 </View>
-                {!isRegister ? (
+                {isRegister ? (
+                  <PasswordStrengthMeter
+                    password={password}
+                    textMuted={colors.textMuted}
+                    trackBg={isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)'}
+                  />
+                ) : (
                   <View style={styles.forgotLinkRow}>
                     <Pressable
                       hitSlop={12}
@@ -754,8 +895,59 @@ export default function LoginScreen() {
                       </Text>
                     </Pressable>
                   </View>
-                ) : null}
+                )}
               </View>
+
+              {isRegister ? (
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 9, marginVertical: 2 }}>
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => {
+                      setAcceptedTerms((v) => !v);
+                      if (authMood === 'error') {
+                        setAuthMsg(null);
+                        setAuthMood('idle');
+                      }
+                    }}
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 6,
+                      borderWidth: 1.5,
+                      marginTop: 1,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderColor: acceptedTerms ? colors.primaryDark : colors.border,
+                      backgroundColor: acceptedTerms ? colors.primaryDark : 'transparent',
+                    }}
+                  >
+                    {acceptedTerms ? (
+                      <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                    ) : null}
+                  </Pressable>
+                  <Text style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.textMuted }}>
+                    Tôi đồng ý với{' '}
+                    <Text
+                      style={{ color: colors.primaryDark, fontWeight: '700' }}
+                      onPress={() => {
+                        Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/terms.html').catch(() => {});
+                      }}
+                    >
+                      Điều khoản sử dụng
+                    </Text>
+                    {' & '}
+                    <Text
+                      style={{ color: colors.primaryDark, fontWeight: '700' }}
+                      onPress={() => {
+                        Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/privacy.html').catch(() => {});
+                      }}
+                    >
+                      Chính sách bảo mật
+                    </Text>
+                    .
+                  </Text>
+                </View>
+              ) : null}
 
               {authMsg ? (
                 <View style={[styles.authFeedbackBox, { backgroundColor: feedbackBoxBg(authMood) }]}>
@@ -768,20 +960,22 @@ export default function LoginScreen() {
                 </View>
               ) : null}
 
-              <LucianButton
-                label={
-                  loading
-                    ? 'Đang xử lý...'
-                    : isRegister
-                      ? 'Tạo tài khoản'
-                      : 'Đăng nhập'
-                }
-                variant="primary"
-                iconRight={loading ? undefined : 'arrow-forward'}
-                disabled={loading}
-                shimmer={false}
-                onPress={handleSubmit}
-              />
+              <View style={{ opacity: isRegister && !acceptedTerms && !loading ? 0.65 : 1 }}>
+                <LucianButton
+                  label={
+                    loading
+                      ? 'Đang xử lý...'
+                      : isRegister
+                        ? 'Tạo tài khoản'
+                        : 'Đăng nhập'
+                  }
+                  variant="primary"
+                  iconRight={loading ? undefined : 'arrow-forward'}
+                  disabled={loading}
+                  shimmer={false}
+                  onPress={handleSubmit}
+                />
+              </View>
 
               <View style={styles.dividerRow}>
                 <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
@@ -806,6 +1000,39 @@ export default function LoginScreen() {
                   {isRegister ? 'Đăng ký với Google' : 'Đăng nhập với Google'}
                 </Text>
               </Pressable>
+
+              {!isRegister ? (
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    lineHeight: 17,
+                    textAlign: 'center',
+                    color: colors.textMuted,
+                    marginTop: 6,
+                    paddingHorizontal: 8,
+                  }}
+                >
+                  Bằng việc đăng nhập, bạn đồng ý với{' '}
+                  <Text
+                    style={{ color: colors.primaryDark, fontWeight: '700' }}
+                    onPress={() => {
+                      Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/terms.html').catch(() => {});
+                    }}
+                  >
+                    Điều khoản sử dụng
+                  </Text>
+                  {' & '}
+                  <Text
+                    style={{ color: colors.primaryDark, fontWeight: '700' }}
+                    onPress={() => {
+                      Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/privacy.html').catch(() => {});
+                    }}
+                  >
+                    Chính sách bảo mật
+                  </Text>
+                  .
+                </Text>
+              ) : null}
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -985,19 +1212,24 @@ export default function LoginScreen() {
                 <>
                   <View style={styles.field}>
                     <Text style={[styles.label, { color: colors.textMuted }]}>
-                      Mật khẩu mới (tối thiểu 6 ký tự)
+                      Mật khẩu mới (8+ ký tự, chữ &amp; số)
                     </Text>
                     <View style={[styles.inputRow, inputRowThemeStyle]}>
                       <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
                       <TextInput
                         style={[styles.input, { color: colors.text }]}
-                        placeholder="••••••"
+                        placeholder="••••••••"
                         placeholderTextColor={colors.textLight}
                         secureTextEntry
                         value={newPassword}
                         onChangeText={setNewPassword}
                       />
                     </View>
+                    <PasswordStrengthMeter
+                      password={newPassword}
+                      textMuted={colors.textMuted}
+                      trackBg={isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)'}
+                    />
                   </View>
 
                   <View style={styles.field}>

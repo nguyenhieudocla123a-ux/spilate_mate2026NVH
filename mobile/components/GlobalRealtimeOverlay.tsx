@@ -89,7 +89,7 @@ function getKindMeta(kind: NotificationKind, isDark: boolean) {
         cta: 'Mở nhóm',
         accent: '#0EA5E9',
         pillBg: isDark ? 'rgba(14, 165, 233, 0.2)' : '#E0F2FE',
-        icon: 'sparkles' as const,
+        icon: 'notifications-outline' as const,
       };
   }
 }
@@ -408,7 +408,7 @@ export function GlobalRealtimeOverlay() {
                   ]}
                   onPress={triggerPreviewBanner}
                 >
-                  <Ionicons name="sparkles" size={12} color={colors.champagne600} />
+                  <Ionicons name="eye-outline" size={12} color={colors.champagne600} />
                   <Text style={[styles.testDropText, { color: colors.champagne600 }]}>Xem thử</Text>
                 </Pressable>
                 <Pressable hitSlop={8} onPress={closeInbox}>

@@ -440,7 +440,14 @@ function SpringEmoteButton({ emoji, onPress }: { emoji: string; onPress: () => v
 
   return (
     <Animated.View style={btnStyle}>
-      <Pressable hitSlop={8} style={styles.emoteBtn} onPress={handleTap}>
+      <Pressable
+        hitSlop={6}
+        style={({ pressed }) => [
+          styles.emoteBtn,
+          pressed && { backgroundColor: 'rgba(139, 92, 246, 0.22)' },
+        ]}
+        onPress={handleTap}
+      >
         <Text style={styles.emoteEmoji}>{emoji}</Text>
       </Pressable>
     </Animated.View>
@@ -961,21 +968,24 @@ export default function WheelScreen() {
         const nextSegs = buildWheelSegments(remaining, weights, sliceColors);
         const hit = nextSegs.find((s) => normalized >= s.start && normalized < s.end) || nextSegs[0];
         showQuickToast(`Đã loại ${winner} • Quay tiếp ${remaining.length} người còn lại!`);
-        sendWheelSpinStart({
-          groupId: selectedGroup.id,
-          groupName: selectedGroup.name,
-          eventId: selectedEventId || undefined,
-          eventTitle: selectedEventTitle || 'Kèo mới',
-          hostAvatarUrl: user?.avatarUrl,
-          spinnerName: user?.name || 'Thành viên',
-          billMode,
-          customPercent,
-          winnerName: hit.name,
-          extraSpins: extraTurns,
-          stopAngleDeg,
-          durationMs: spinDurationMs,
-          weights,
-        });
+        if (!isFunMode && isLiveSession) {
+          sendWheelSpinStart({
+            groupId: selectedGroup.id,
+            groupName: selectedGroup.name,
+            eventId: selectedEventId || undefined,
+            eventTitle: selectedEventTitle || 'Kèo mới',
+            hostAvatarUrl: user?.avatarUrl,
+            spinnerName: user?.name || 'Thành viên',
+            billMode,
+            customPercent,
+            winnerName: hit.name,
+            extraSpins: extraTurns,
+            stopAngleDeg,
+            durationMs: spinDurationMs,
+            weights,
+            excludedMembers: nextExcluded,
+          });
+        }
         runWheelAnimation(extraTurns, stopAngleDeg, spinDurationMs);
       }, 220);
     } else {
@@ -1010,6 +1020,10 @@ export default function WheelScreen() {
     const pctLabel = activeBillMode === 'CUSTOM' ? `${activeCustomPct || '0'}%` : `${activeBillMode}%`;
     const pickNonRepeating = <T,>(arr: T[]): T => {
       if (arr.length <= 1) return arr[0];
+      if (isLiveSession) {
+        const seed = Math.round(normalized) + winnerLabel.length;
+        return arr[seed % arr.length];
+      }
       let idx = Math.floor(Math.random() * arr.length);
       if (idx === lastJokeIdxRef.current) {
         idx = (idx + 1) % arr.length;
@@ -1168,6 +1182,18 @@ export default function WheelScreen() {
         if (ev.eventTitle || ev.eventId) {
           setSelectedEventId(ev.eventId || '');
           setSelectedEventTitle(ev.eventTitle || 'Kèo mới');
+        }
+        if (ev.closeWinnerModal) {
+          setShowWinnerModal(false);
+        }
+        if (ev.lockReason) {
+          markGroupEventCompleted(
+            ev.groupId || selectedGroup.id,
+            null,
+            ev.lockReason,
+            ev.eventId || ev.eventTitle || selectedEventId || selectedEventTitle
+          );
+          showQuickToast(ev.lockReason);
         }
         return;
       }
@@ -1397,7 +1423,11 @@ export default function WheelScreen() {
     }
     if (!hasEnoughViewers) {
       playSfx('pop');
-      showQuickToast('Cần ít nhất 1 thành viên vào xem mới có thể quay Live!');
+      showQuickToast(
+        !isLiveSession
+          ? 'Hãy bấm "Mời live" và chờ ít nhất 1 thành viên vào xem mới được quay chia bill!'
+          : 'Cần ít nhất 1 thành viên vào xem mới có thể quay chia bill!'
+      );
       return;
     }
     if (isSpinningRef.current) return;
@@ -1468,7 +1498,10 @@ export default function WheelScreen() {
     });
   }, [uniqueViewers, user?.id, user?.name]);
 
-  const hasEnoughViewers = isFunMode || !isLiveSession || selectedGroup.id.startsWith('demo-') || otherViewers.length >= 1;
+  const hasEnoughViewers =
+    isFunMode ||
+    selectedGroup.id.startsWith('demo-') ||
+    (isLiveSession && otherViewers.length >= 1);
 
   const liveViewerCount = useMemo(() => {
     return Math.max(uniqueViewers.length, wsConnected ? 1 : 0);
@@ -1518,7 +1551,7 @@ export default function WheelScreen() {
                 onPress={() => {
                   playSfx('pop');
                   spawnReactionParticles('🍀', 2);
-                  spawnReactionParticles('✨', 1);
+                  spawnReactionParticles('🎉', 1);
                 }}
               >
                 <LucianFloatingBuddy
@@ -1556,6 +1589,9 @@ export default function WheelScreen() {
             <Text style={[styles.pageTitle, { color: colors.text, textAlign: 'center' }]}>
               Vòng quay may mắn
             </Text>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textMuted, textAlign: 'center', marginBottom: 4 }}>
+              Ai sẽ là người chốt đơn? 🎯
+            </Text>
 
             <View style={{ width: '100%', maxWidth: 270, alignSelf: 'center', marginTop: 4 }}>
               <LucianSegmentedControl<WheelPurpose>
@@ -1570,7 +1606,7 @@ export default function WheelScreen() {
                   }
                 }}
                 options={[
-                  { value: 'fun', label: 'Quay vui', icon: 'sparkles-outline' },
+                  { value: 'fun', label: 'Quay vui', icon: 'game-controller-outline' },
                   { value: 'bill', label: 'Chia bill / Live', icon: 'receipt-outline' },
                 ]}
               />
@@ -1720,18 +1756,19 @@ export default function WheelScreen() {
 
             <View style={styles.wheelCorePos}>
               <Animated.View style={[styles.pointerWrap, pointerAnimStyle]}>
-                <Svg width={34} height={34} viewBox="0 0 34 34">
+                <Svg width={36} height={36} viewBox="0 0 36 36">
                   <Defs>
-                    <LinearGradient id="cleanPtrGrad" x1="0" y1="0" x2="0" y2="1">
-                      <Stop offset="0%" stopColor={isDark ? '#FFFFFF' : '#7C3AED'} />
-                      <Stop offset="100%" stopColor={isDark ? '#CBD5E1' : '#4C1D95'} />
+                    <LinearGradient id="cleanPtrGrad" x1="0" y1="0" x2="1" y2="1">
+                      <Stop offset="0%" stopColor="#2DD4BF" />
+                      <Stop offset="100%" stopColor="#8B5CF6" />
                     </LinearGradient>
                   </Defs>
-                  <Polygon
-                    points="17,31 4.5,5 29.5,5"
+                  <Path
+                    d="M5 5 L18 31 L31 5 L18 12 Z"
                     fill="url(#cleanPtrGrad)"
-                    stroke={isDark ? 'rgba(15, 23, 42, 0.35)' : '#FFFFFF'}
+                    stroke={isDark ? 'rgba(255, 255, 255, 0.82)' : '#FFFFFF'}
                     strokeWidth={2}
+                    strokeLinejoin="round"
                   />
                 </Svg>
               </Animated.View>
@@ -1846,7 +1883,7 @@ export default function WheelScreen() {
                               ? 'XONG'
                               : !hasEnoughViewers
                                 ? 'CHỜ'
-                                : 'QUAY'}
+                                : 'QUAY!'}
                       </Text>
                     </View>
                   </Pressable>
@@ -1861,7 +1898,26 @@ export default function WheelScreen() {
             layout={LinearTransition.springify()}
             style={styles.bottomControlsWrap}
           >
-            {isFunMode ? null : canControlWheel && eventLockReason ? (
+            {isFunMode ? (
+              <View style={{ alignItems: 'center', paddingVertical: 2 }}>
+                <View
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 6,
+                    borderRadius: 99,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.03)',
+                  }}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}>
+                    {Object.values(weights).some((w) => w > 1)
+                      ? 'Quay ngẫu nhiên • Đã tuỳ chỉnh tỉ lệ'
+                      : 'Quay ngẫu nhiên • Tỉ lệ bằng nhau'}
+                  </Text>
+                </View>
+              </View>
+            ) : canControlWheel && eventLockReason ? (
               <View
                 style={[
                   styles.singleBarRow,
@@ -1901,6 +1957,80 @@ export default function WheelScreen() {
               </View>
             ) : canControlWheel ? (
               <>
+                {!isLiveSession ? (
+                  <View style={{ alignItems: 'center', gap: 8, paddingBottom: 4 }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.text }}>
+                      {activeMembers.length} thành viên chia bill
+                    </Text>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        {activeMembers.slice(0, 6).map((mName, idx) => {
+                          const dto = memberDisplayList.find((m) => m.displayName === mName);
+                          return (
+                            <View
+                              key={mName}
+                              style={{
+                                marginLeft: idx === 0 ? 0 : -8,
+                                borderRadius: 18,
+                                borderWidth: 2,
+                                borderColor: isDark ? '#18182E' : '#FFFFFF',
+                              }}
+                            >
+                              <UserAvatar
+                                name={mName}
+                                avatarUrl={dto?.user?.avatarUrl}
+                                size={32}
+                                radius={16}
+                                fontSize={12}
+                              />
+                            </View>
+                          );
+                        })}
+                        {activeMembers.length > 6 ? (
+                          <View
+                            style={{
+                              marginLeft: -8,
+                              width: 34,
+                              height: 34,
+                              borderRadius: 17,
+                              backgroundColor: colors.card,
+                              borderWidth: 2,
+                              borderColor: isDark ? '#18182E' : '#FFFFFF',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: colors.text }}>
+                              +{activeMembers.length - 6}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+
+                      <Pressable
+                        sfx="pop"
+                        style={({ pressed }) => [
+                          {
+                            height: 32,
+                            paddingHorizontal: 12,
+                            borderRadius: 16,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                            backgroundColor: colors.card,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          },
+                          pressed && styles.pressed,
+                        ]}
+                        onPress={() => setShowSettingsSheet(true)}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>+ Thêm</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+
                 <LucianSegmentedControl<BillMode>
                   compact
                   accent="glass"
@@ -2013,7 +2143,7 @@ export default function WheelScreen() {
                   <LucianButton
                     compact
                     variant="violet"
-                    icon="sparkles-outline"
+                    icon="game-controller-outline"
                     label="Sang Quay vui"
                     onPress={() => setWheelPurpose('fun')}
                   />
@@ -2022,15 +2152,30 @@ export default function WheelScreen() {
             )}
           </Animated.View>
 
-          {/* Frameless Quick Emote Row (only in Bill / Live mode) */}
-          {!isFunMode ? (
-            <View style={styles.framelessEmoteRow}>
+        </ScrollView>
+
+        {/* Fixed Floating Glass Reaction Dock (only shown while Live session is active) */}
+        {!isFunMode && isLiveSession ? (
+          <View
+            pointerEvents="box-none"
+            style={styles.floatingEmoteDockWrap}
+          >
+            <View
+              style={[
+                styles.floatingEmoteDock,
+                shadowStyle,
+                {
+                  backgroundColor: isDark ? 'rgba(22, 22, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)',
+                  borderColor: colors.border,
+                },
+              ]}
+            >
               {QUICK_EMOTES.map((emoji) => (
                 <SpringEmoteButton key={emoji} emoji={emoji} onPress={() => handleQuickEmote(emoji)} />
               ))}
             </View>
-          ) : null}
-        </ScrollView>
+          </View>
+        ) : null}
 
         {/* Group Picker Modal Sheet */}
         <Modal visible={showGroupSheet} transparent animationType="fade" onRequestClose={() => setShowGroupSheet(false)}>
@@ -2165,7 +2310,7 @@ export default function WheelScreen() {
                   >
                     <View style={styles.groupOptionLeft}>
                       <Ionicons
-                        name={!selectedEventId && selectedEventTitle === 'Kèo mới' ? 'sparkles' : 'add-circle-outline'}
+                        name={!selectedEventId && selectedEventTitle === 'Kèo mới' ? 'flash-outline' : 'add-circle-outline'}
                         size={17}
                         color={!selectedEventId && selectedEventTitle === 'Kèo mới' ? colors.champagne600 : colors.textMuted}
                       />
@@ -2216,16 +2361,6 @@ export default function WheelScreen() {
                   })}
                 </View>
               </ScrollView>
-
-              <LucianButton
-                variant="violet"
-                icon="add-circle-outline"
-                label="Tạo / Quản lý nhóm"
-                onPress={() => {
-                  setShowGroupSheet(false);
-                  router.push('/(tabs)');
-                }}
-              />
             </Pressable>
           </Pressable>
         </Modal>
@@ -2457,10 +2592,49 @@ export default function WheelScreen() {
                   styles.winnerCloseTopBtn,
                   { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
                 ]}
-                onPress={() => setShowWinnerModal(false)}
+                onPress={() => {
+                  setShowWinnerModal(false);
+                  if (isLiveSession && isGroupAdmin && !selectedGroup.id.startsWith('demo-')) {
+                    realtimeManager.sendWheelStateSync({
+                      groupId: selectedGroup.id,
+                      eventId: selectedEventId || undefined,
+                      eventTitle: selectedEventTitle || 'Kèo mới',
+                      excludedMembers,
+                      weights,
+                      billMode,
+                      customPercent,
+                      closeWinnerModal: true,
+                    });
+                  }
+                }}
               >
                 <Ionicons name="close" size={17} color={colors.textMuted} />
               </Pressable>
+
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  width: '100%',
+                  justifyContent: 'center',
+                  marginBottom: 10,
+                  paddingHorizontal: 28,
+                }}
+              >
+                <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '800',
+                    letterSpacing: 1,
+                    color: colors.primary,
+                  }}
+                >
+                  VÒNG QUAY MAY MẮN
+                </Text>
+                <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
+              </View>
 
               <View style={styles.trophyWrap}>
                 <View
@@ -2486,8 +2660,26 @@ export default function WheelScreen() {
                   />
                 </View>
               </View>
-              <View style={[styles.winnerBadge, { backgroundColor: colors.champagne100 }]}>
-                <Text style={[styles.winnerBadgeText, { color: colors.champagne600 }]}>
+              <View
+                style={[
+                  styles.winnerBadge,
+                  {
+                    backgroundColor: winnerJoke?.color
+                      ? `${winnerJoke.color}22`
+                      : colors.champagne100,
+                    borderWidth: 1,
+                    borderColor: winnerJoke?.color
+                      ? `${winnerJoke.color}55`
+                      : 'transparent',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.winnerBadgeText,
+                    { color: winnerJoke?.color || colors.champagne600 },
+                  ]}
+                >
                   {winnerJoke?.tag || 'CHỐT ĐƠN THÀNH CÔNG'}
                 </Text>
               </View>
@@ -2583,63 +2775,164 @@ export default function WheelScreen() {
                     />
                   ) : null}
 
-                  {!isFunMode && billMode === '100' && winner ? (
-                    <LucianButton
-                      variant="glass"
-                      icon="checkmark-done-circle-outline"
-                      label="Chốt kèo (Tự trả hết, không ghi nợ)"
-                      onPress={() => {
-                        playSfx('success');
-                        markGroupEventCompleted(
-                          selectedGroup.id,
-                          null,
-                          `${winner} tự trả 100% (Không ghi nợ)`,
-                          selectedEventId || selectedEventTitle
-                        );
-                        setShowWinnerModal(false);
-                        showQuickToast(`Đã chốt "${selectedEventTitle}" • ${winner} tự trả hết!`);
-                      }}
-                    />
+                  {/* Two-column compact action cards: Chốt kèo (left) + Loại & Quay tiếp (right) */}
+                  {((!isFunMode && billMode === '100' && winner) ||
+                    (activeMembers.length > 1 && winner) ||
+                    excludedMembers.length > 0) ? (
+                    <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+                      {!isFunMode && billMode === '100' && winner ? (
+                        <Pressable
+                          sfx="pop"
+                          style={({ pressed }) => [
+                            {
+                              flex: 1,
+                              borderRadius: 14,
+                              borderWidth: 1,
+                              borderColor: colors.border,
+                              backgroundColor: colors.surfaceSubtle,
+                              paddingVertical: 11,
+                              paddingHorizontal: 10,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 2,
+                            },
+                            pressed && styles.pressed,
+                          ]}
+                          onPress={() => {
+                            playSfx('success');
+                            const reasonText = `${winner} tự trả 100% (Không ghi nợ)`;
+                            markGroupEventCompleted(
+                              selectedGroup.id,
+                              null,
+                              reasonText,
+                              selectedEventId || selectedEventTitle
+                            );
+                            setShowWinnerModal(false);
+                            if (isLiveSession && isGroupAdmin && !selectedGroup.id.startsWith('demo-')) {
+                              realtimeManager.sendWheelStateSync({
+                                groupId: selectedGroup.id,
+                                eventId: selectedEventId || undefined,
+                                eventTitle: selectedEventTitle || 'Kèo mới',
+                                excludedMembers,
+                                weights,
+                                billMode,
+                                customPercent,
+                                closeWinnerModal: true,
+                                lockReason: reasonText,
+                              });
+                            }
+                            showQuickToast(`Đã chốt "${selectedEventTitle}" • ${winner} tự trả hết!`);
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            <Ionicons name="checkmark-circle-outline" size={16} color={colors.text} />
+                            <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>
+                              Chốt kèo
+                            </Text>
+                          </View>
+                          <Text
+                            style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted, textAlign: 'center' }}
+                            numberOfLines={1}
+                          >
+                            Tự trả hết, không ghi nợ
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      {activeMembers.length > 1 && winner ? (
+                        <Pressable
+                          sfx="pop"
+                          style={({ pressed }) => [
+                            {
+                              flex: 1,
+                              borderRadius: 14,
+                              backgroundColor: '#7C3AED',
+                              borderWidth: 1,
+                              borderColor: 'rgba(255, 255, 255, 0.18)',
+                              paddingVertical: 11,
+                              paddingHorizontal: 10,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 2,
+                            },
+                            pressed && styles.pressed,
+                          ]}
+                          onPress={handleEliminateAndSpinNext}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            <Ionicons name="person-remove-outline" size={15} color="#FFFFFF" />
+                            <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1}>
+                              Loại {winner.trim().split(/\s+/).slice(-1)[0]}
+                            </Text>
+                          </View>
+                          <Text
+                            style={{ fontSize: 11, fontWeight: '600', color: 'rgba(255,255,255,0.85)', textAlign: 'center' }}
+                            numberOfLines={1}
+                          >
+                            Quay tiếp ({activeMembers.length - 1} người)
+                          </Text>
+                        </Pressable>
+                      ) : excludedMembers.length > 0 ? (
+                        <Pressable
+                          sfx="pop"
+                          style={({ pressed }) => [
+                            {
+                              flex: 1,
+                              borderRadius: 14,
+                              backgroundColor: '#7C3AED',
+                              borderWidth: 1,
+                              borderColor: 'rgba(255, 255, 255, 0.18)',
+                              paddingVertical: 11,
+                              paddingHorizontal: 10,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 2,
+                            },
+                            pressed && styles.pressed,
+                          ]}
+                          onPress={() => {
+                            setExcludedMembers([]);
+                            setShowWinnerModal(false);
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            <Ionicons name="refresh" size={15} color="#FFFFFF" />
+                            <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>
+                              Khôi phục đủ nhóm
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 11, fontWeight: '600', color: 'rgba(255,255,255,0.82)' }}>
+                            ({selectedGroup.members.length} người)
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   ) : null}
 
-                  {activeMembers.length > 1 && winner ? (
-                    <LucianButton
-                      variant="violet"
-                      icon="person-remove-outline"
-                      label={`Loại ${winner.trim().split(/\s+/).slice(-1)[0]} & Quay tiếp (${activeMembers.length - 1} người)`}
-                      onPress={handleEliminateAndSpinNext}
-                    />
-                  ) : excludedMembers.length > 0 ? (
-                    <LucianButton
-                      variant="violet"
-                      icon="refresh"
-                      label={`Khôi phục đủ ${selectedGroup.members.length} người & Quay mới`}
-                      onPress={() => {
-                        setExcludedMembers([]);
-                        setShowWinnerModal(false);
-                      }}
-                    />
-                  ) : null}
-
-                  <View style={styles.winnerSecondaryRow}>
-                    <LucianButton
-                      compact
-                      variant="glass"
-                      icon="sync-outline"
-                      label="Giữ nguyên & Quay lại"
-                      style={{ flex: 1 }}
-                      onPress={() => {
-                        setShowWinnerModal(false);
-                        setTimeout(() => handleSpin(), 180);
-                      }}
-                    />
-                    <LucianButton
-                      compact
-                      variant="glass"
-                      label="Đóng"
-                      onPress={() => setShowWinnerModal(false)}
-                    />
-                  </View>
+                  <Pressable
+                    sfx="pop"
+                    hitSlop={8}
+                    style={({ pressed }) => [
+                      {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        paddingVertical: 8,
+                        alignSelf: 'center',
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => {
+                      setShowWinnerModal(false);
+                      setTimeout(() => handleSpin(), 180);
+                    }}
+                  >
+                    <Ionicons name="sync-outline" size={16} color={colors.textMuted} />
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>
+                      Giữ nguyên &amp; Quay lại
+                    </Text>
+                  </Pressable>
                 </View>
               ) : (
                 <View style={styles.winnerDecisionStack}>
@@ -2649,7 +2942,21 @@ export default function WheelScreen() {
                   <LucianButton
                     variant="glass"
                     label="Đóng"
-                    onPress={() => setShowWinnerModal(false)}
+                    onPress={() => {
+                  setShowWinnerModal(false);
+                  if (isLiveSession && isGroupAdmin && !selectedGroup.id.startsWith('demo-')) {
+                    realtimeManager.sendWheelStateSync({
+                      groupId: selectedGroup.id,
+                      eventId: selectedEventId || undefined,
+                      eventTitle: selectedEventTitle || 'Kèo mới',
+                      excludedMembers,
+                      weights,
+                      billMode,
+                      customPercent,
+                      closeWinnerModal: true,
+                    });
+                  }
+                }}
                   />
                 </View>
               )}
@@ -2896,21 +3203,33 @@ const styles = StyleSheet.create({
   },
   inviteBtnText: { fontSize: 12.5, fontWeight: '800', color: '#FFFFFF' },
 
-  /* Frameless Emotes */
-  framelessEmoteRow: {
+  /* Floating Glass Emote Dock */
+  floatingEmoteDockWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 92,
+    alignItems: 'center',
+    zIndex: 20,
+  },
+  floatingEmoteDock: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 20,
-    paddingVertical: 4,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   emoteBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emoteEmoji: { fontSize: 24 },
+  emoteEmoji: { fontSize: 23 },
 
   /* Sheets */
   sheetBackdrop: {
@@ -3113,11 +3432,16 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   winnerCard: {
-    borderRadius: 28,
+    borderRadius: 26,
     borderWidth: 1,
-    padding: 22,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 14,
     alignItems: 'center',
-    gap: 11,
+    gap: 8,
+    maxWidth: 400,
+    width: '100%',
+    alignSelf: 'center',
     position: 'relative',
   },
   winnerCloseTopBtn: {
@@ -3144,15 +3468,15 @@ const styles = StyleSheet.create({
   },
   trophyWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
   stickerHalo: {
-    width: 112,
-    height: 112,
-    borderRadius: 32,
+    width: 94,
+    height: 94,
+    borderRadius: 28,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 6,
+    padding: 5,
   },
-  stickerImg: { width: 96, height: 96 },
+  stickerImg: { width: 80, height: 80 },
   jokeMiniBadge: {
     position: 'absolute',
     right: -6,

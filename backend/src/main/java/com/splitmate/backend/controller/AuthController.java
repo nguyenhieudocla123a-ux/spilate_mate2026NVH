@@ -8,6 +8,7 @@ import com.splitmate.backend.service.PasswordResetService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -37,12 +39,26 @@ public class AuthController {
         this.passwordResetService = passwordResetService;
     }
 
+    private static final Set<String> COMMON_WEAK_PASSWORDS = Set.of(
+            "12345678", "123456789", "1234567890", "password", "password1", "password123",
+            "qwerty123", "abc12345", "iloveyou1", "admin123", "splitmate123"
+    );
+
+    private static void validateNotCommonWeakPassword(String rawPassword) {
+        if (rawPassword == null || COMMON_WEAK_PASSWORDS.contains(rawPassword.trim().toLowerCase())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mật khẩu quá dễ đoán, vui lòng chọn mật khẩu khác");
+        }
+    }
+
     public record GoogleLoginRequest(@NotBlank String idToken) {}
 
     public record RegisterRequest(
             @NotBlank String name,
             @Email @NotBlank String email,
-            @NotBlank @Size(min = 6) String password
+            @NotBlank(message = "Mật khẩu không được để trống")
+            @Size(min = 8, max = 72, message = "Mật khẩu phải từ 8 đến 72 ký tự")
+            @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d).+$", message = "Mật khẩu cần có ít nhất 1 chữ cái và 1 chữ số")
+            String password
     ) {}
 
     public record LoginRequest(
@@ -59,12 +75,16 @@ public class AuthController {
     public record ResetPasswordRequest(
             @Email @NotBlank String email,
             @NotBlank String otp,
-            @NotBlank @Size(min = 6) String newPassword
+            @NotBlank(message = "Mật khẩu mới không được để trống")
+            @Size(min = 8, max = 72, message = "Mật khẩu mới phải từ 8 đến 72 ký tự")
+            @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d).+$", message = "Mật khẩu mới cần có ít nhất 1 chữ cái và 1 chữ số")
+            String newPassword
     ) {}
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public AuthResponse register(@Valid @RequestBody RegisterRequest req) {
+        validateNotCommonWeakPassword(req.password());
         if (userRepo.findByEmail(req.email()).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already registered");
         }
@@ -127,6 +147,7 @@ public class AuthController {
 
     @PostMapping("/reset-password")
     public Map<String, Object> resetPassword(@Valid @RequestBody ResetPasswordRequest req) {
+        validateNotCommonWeakPassword(req.newPassword());
         passwordResetService.resetPassword(req.email(), req.otp(), req.newPassword());
         return Map.of("success", true, "message", "Đổi mật khẩu thành công!");
     }

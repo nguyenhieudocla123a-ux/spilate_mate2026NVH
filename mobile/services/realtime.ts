@@ -46,6 +46,8 @@ export interface RealtimeEvent {
   elapsedMs?: number;
   weights?: Record<string, number>;
   excludedMembers?: string[];
+  closeWinnerModal?: boolean;
+  lockReason?: string;
   viewers?: WheelViewer[];
   emoji?: string;
   timestamp?: string;
@@ -251,6 +253,8 @@ class GroupRealtimeManager {
     weights: Record<string, number>;
     billMode: string;
     customPercent: string;
+    closeWinnerModal?: boolean;
+    lockReason?: string;
   }): void {
     this.sendJson({
       type: 'WHEEL_STATE_SYNC',

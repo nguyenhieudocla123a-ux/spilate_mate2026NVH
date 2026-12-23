@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { appAlert } from '@/components/AppDialog';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
 import { playSfx } from '@/services/sound';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -183,7 +184,7 @@ export default function GroupDetailScreen() {
       playSfx('success');
       refreshGroupData();
     } catch (e: unknown) {
-      Alert.alert('Không thể tham gia', e instanceof Error ? e.message : 'Vui lòng thử lại');
+      appAlert('Không thể tham gia', e instanceof Error ? e.message : 'Vui lòng thử lại');
     } finally {
       setAddingMember(false);
     }
@@ -210,7 +211,7 @@ export default function GroupDetailScreen() {
       playSfx('success');
       refreshGroupData();
     } catch (e: unknown) {
-      Alert.alert('Không thể thêm thành viên', e instanceof Error ? e.message : 'Vui lòng thử lại');
+      appAlert('Không thể thêm thành viên', e instanceof Error ? e.message : 'Vui lòng thử lại');
     } finally {
       setAddingMember(false);
     }
@@ -232,7 +233,7 @@ export default function GroupDetailScreen() {
       setShowAddMember(false);
       refreshGroupData();
     } catch (e: unknown) {
-      Alert.alert('Không thể thêm thành viên', e instanceof Error ? e.message : 'Chỉ trưởng nhóm mới có quyền thêm');
+      appAlert('Không thể thêm thành viên', e instanceof Error ? e.message : 'Chỉ trưởng nhóm mới có quyền thêm');
     } finally {
       setAddingMember(false);
     }
@@ -247,7 +248,7 @@ export default function GroupDetailScreen() {
       setSelectedMemberAction(null);
       refreshGroupData();
     } catch (e: unknown) {
-      Alert.alert('Không thể đổi quyền', e instanceof Error ? e.message : 'Vui lòng thử lại');
+      appAlert('Không thể đổi quyền', e instanceof Error ? e.message : 'Vui lòng thử lại');
     }
   };
 
@@ -259,7 +260,7 @@ export default function GroupDetailScreen() {
       setSelectedMemberAction(null);
       refreshGroupData();
     } catch (e: unknown) {
-      Alert.alert('Không thể xoá thành viên', e instanceof Error ? e.message : 'Vui lòng thử lại');
+      appAlert('Không thể xoá thành viên', e instanceof Error ? e.message : 'Vui lòng thử lại');
     }
   };
 
@@ -274,7 +275,7 @@ export default function GroupDetailScreen() {
       playSfx('success');
       refreshGroupData();
     } catch (e: unknown) {
-      Alert.alert('Không thể cập nhật nhóm', e instanceof Error ? e.message : 'Vui lòng thử lại');
+      appAlert('Không thể cập nhật nhóm', e instanceof Error ? e.message : 'Vui lòng thử lại');
     } finally {
       setSavingGroup(false);
     }
@@ -282,7 +283,7 @@ export default function GroupDetailScreen() {
 
   const handleDeleteGroup = () => {
     if (!token || !id || !isGroupAdmin) return;
-    Alert.alert('Xoá nhóm?', `Toàn bộ chi tiêu và dữ liệu của "${groupTitle}" sẽ bị xoá vĩnh viễn.`, [
+    appAlert('Xoá nhóm?', `Toàn bộ chi tiêu và dữ liệu của "${groupTitle}" sẽ bị xoá vĩnh viễn.`, [
       { text: 'Huỷ', style: 'cancel' },
       {
         text: 'Xoá nhóm',
@@ -293,7 +294,7 @@ export default function GroupDetailScreen() {
             setShowManageGroup(false);
             router.replace('/(tabs)');
           } catch (e: unknown) {
-            Alert.alert('Không thể xoá nhóm', e instanceof Error ? e.message : 'Vui lòng thử lại');
+            appAlert('Không thể xoá nhóm', e instanceof Error ? e.message : 'Vui lòng thử lại');
           }
         },
       },

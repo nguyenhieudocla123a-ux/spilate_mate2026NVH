@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { appAlert } from '@/components/AppDialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
@@ -90,7 +91,7 @@ export default function SettingsScreen() {
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
     if (perm.status !== 'granted') {
-      Alert.alert(
+      appAlert(
         'Chưa cấp quyền',
         'Vui lòng cấp quyền Camera hoặc Thư viện ảnh trong Cài đặt để đổi ảnh đại diện.'
       );
@@ -119,7 +120,7 @@ export default function SettingsScreen() {
   const handleSaveProfile = async () => {
     const trimmedName = editName.trim();
     if (!trimmedName) {
-      Alert.alert('Thiếu tên', 'Vui lòng nhập tên hiển thị của bạn.');
+      appAlert('Thiếu tên', 'Vui lòng nhập tên hiển thị của bạn.');
       return;
     }
 
@@ -171,7 +172,7 @@ export default function SettingsScreen() {
   };
 
   const handleConfirmSignOut = () => {
-    Alert.alert('Đăng xuất', 'Bạn có chắc muốn thoát khỏi tài khoản này không?', [
+    appAlert('Đăng xuất', 'Bạn có chắc muốn thoát khỏi tài khoản này không?', [
       { text: 'Ở lại', style: 'cancel' },
       { text: 'Đăng xuất', style: 'destructive', onPress: signOut },
     ]);
@@ -346,7 +347,7 @@ export default function SettingsScreen() {
               onPress={replaySplash}
             >
               <View style={[styles.settingIconBox, { backgroundColor: colors.champagne100 }]}>
-                <Ionicons name="sparkles-outline" size={18} color={colors.champagne600} />
+                <Ionicons name="phone-portrait-outline" size={18} color={colors.champagne600} />
               </View>
               <View style={styles.settingTextCol}>
                 <Text style={[styles.settingLabel, { color: colors.text }]}>Xem hiệu ứng Splash Screen</Text>
@@ -355,6 +356,85 @@ export default function SettingsScreen() {
                 </Text>
               </View>
               <Ionicons name="play-circle-outline" size={20} color={colors.champagne600} />
+            </Pressable>
+          </Animated.View>
+
+          {/* Legal & Public Links */}
+          <Animated.View
+            entering={FadeInDown.delay(95).duration(280).springify()}
+            style={[styles.sectionCard, shadowStyle, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Thông tin &amp; Pháp lý</Text>
+
+            <Pressable
+              sfx="pop"
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              onPress={() => {
+                Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/privacy.html').catch(() => {});
+              }}
+            >
+              <View
+                style={[
+                  styles.settingIconBox,
+                  { backgroundColor: isDark ? 'rgba(45, 212, 191, 0.14)' : colors.primaryLight },
+                ]}
+              >
+                <Ionicons name="lock-closed-outline" size={18} color={colors.primaryDark} />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Chính sách bảo mật</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  Quyền riêng tư &amp; dữ liệu tài khoản Google
+                </Text>
+              </View>
+              <Ionicons name="open-outline" size={18} color={colors.textLight} />
+            </Pressable>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <Pressable
+              sfx="pop"
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              onPress={() => {
+                Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/terms.html').catch(() => {});
+              }}
+            >
+              <View style={[styles.settingIconBox, { backgroundColor: colors.champagne100 }]}>
+                <Ionicons name="document-text-outline" size={18} color={colors.champagne600} />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Điều khoản sử dụng</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  Quy định khi sử dụng ứng dụng SplitMate
+                </Text>
+              </View>
+              <Ionicons name="open-outline" size={18} color={colors.textLight} />
+            </Pressable>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <Pressable
+              sfx="pop"
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+              onPress={() => {
+                Linking.openURL('https://splitmate.nguyenvanhieu1.id.vn/').catch(() => {});
+              }}
+            >
+              <View
+                style={[
+                  styles.settingIconBox,
+                  { backgroundColor: isDark ? 'rgba(56, 189, 248, 0.16)' : '#E0F2FE' },
+                ]}
+              >
+                <Ionicons name="globe-outline" size={18} color={colors.trustBlue} />
+              </View>
+              <View style={styles.settingTextCol}>
+                <Text style={[styles.settingLabel, { color: colors.text }]}>Trang chủ SplitMate</Text>
+                <Text style={[styles.settingSub, { color: colors.textMuted }]} numberOfLines={1}>
+                  splitmate.nguyenvanhieu1.id.vn
+                </Text>
+              </View>
+              <Ionicons name="open-outline" size={18} color={colors.textLight} />
             </Pressable>
           </Animated.View>
 

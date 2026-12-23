@@ -234,6 +234,8 @@ export const api = {
       body: JSON.stringify({ idToken }),
     }),
 
+  me: (token: string) => request<UserDto>('/auth/me', token),
+
   forgotPassword: (email: string) =>
     request<{
       message: string;
@@ -332,6 +334,17 @@ export const api = {
     payload: { receiptUrl?: string; photoUrls?: string[] }
   ) =>
     request<ExpenseDetailDto>(`/groups/${groupId}/expenses/${expenseId}/photos`, token, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  updateExpenseInfo: (
+    token: string,
+    groupId: string,
+    expenseId: string,
+    payload: { title?: string; location?: string; note?: string }
+  ) =>
+    request<ExpenseDetailDto>(`/groups/${groupId}/expenses/${expenseId}`, token, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),

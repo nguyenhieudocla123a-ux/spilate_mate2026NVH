@@ -35,7 +35,6 @@ import { useGroupRealtime } from '@/services/realtime';
 import { formatVnd } from '@/constants/Theme';
 
 const TWILIGHT_HERO_BG = require('@/assets/images/twilight-hero-v5.png');
-const MATEY_STATIC_HERO = require('@/assets/images/matey-static-hero.png');
 
 const DEMO_GROUPS: (GroupDto & { memberCount: number; balance: number })[] = [
   { id: 'demo-dalat', name: 'Đà Lạt 2026', emoji: 'airplane', inviteCode: 'DL2026', memberCount: 4, balance: 350000 },
@@ -81,26 +80,65 @@ export default function GroupsScreen() {
   const router = useRouter();
   const { token, user } = useAuth();
   const { colors, sliceColors, shadowStyle, isDark } = useAppTheme();
-  const [groups, setGroups] = useState(DEMO_GROUPS);
+  const [groups, setGroups] = useState<(GroupDto & { memberCount: number; balance: number })[]>(
+    token ? [] : DEMO_GROUPS
+  );
+  const [initialLoading, setInitialLoading] = useState(Boolean(token));
   const [filter, setFilter] = useState<FilterType>('ALL');
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
 
   const loadGroups = useCallback(async () => {
-    if (!token) return;
+    if (!token) {
+      setGroups(DEMO_GROUPS);
+      setInitialLoading(false);
+      return;
+    }
     try {
       setRefreshing(true);
       const data = await api.listGroups(token);
       if (data.length > 0) {
-        setGroups(data.map((g) => ({ ...g, memberCount: 4, balance: 0 })));
+        const hydrated = await Promise.all(
+          data.map(async (g) => {
+            try {
+              const [members, debts] = await Promise.all([
+                api.listMembers(token, g.id),
+                api.getSimplifiedDebts(token, g.id).catch(() => []),
+              ]);
+              const me = members.find(
+                (m) =>
+                  (user?.id && m.user?.id === user.id) ||
+                  (user?.email && m.user?.email?.toLowerCase() === user.email.toLowerCase())
+              );
+              let myBalance = 0;
+              if (me) {
+                for (const d of debts) {
+                  if (d.toMemberId === me.id) myBalance += d.amount;
+                  if (d.fromMemberId === me.id) myBalance -= d.amount;
+                }
+              }
+              return {
+                ...g,
+                memberCount: members.length,
+                balance: Math.round(myBalance),
+              };
+            } catch {
+              return { ...g, memberCount: 1, balance: 0 };
+            }
+          })
+        );
+        setGroups(hydrated);
+      } else {
+        setGroups([]);
       }
     } catch {
-      // Keep demo data if backend is not running yet
+      setGroups((prev) => (prev.length > 0 ? prev : DEMO_GROUPS));
     } finally {
       setRefreshing(false);
+      setInitialLoading(false);
     }
-  }, [token]);
+  }, [token, user?.id, user?.email]);
 
   useEffect(() => {
     loadGroups();
@@ -153,7 +191,7 @@ export default function GroupsScreen() {
     const created: GroupDto & { memberCount: number; balance: number } = {
       id: `local-${Date.now()}`,
       name: newName.trim(),
-      emoji: 'sparkles',
+      emoji: 'people',
       inviteCode: Math.random().toString(36).substring(2, 8).toUpperCase(),
       memberCount: 1,
       balance: 0,
@@ -163,7 +201,7 @@ export default function GroupsScreen() {
       try {
         const res = await api.createGroup(token, {
           name: newName.trim(),
-          emoji: 'sparkles',
+          emoji: 'people',
           creatorUserId: user?.id,
           creatorName: user?.name || 'Tôi',
         });
@@ -259,13 +297,6 @@ export default function GroupsScreen() {
               </Svg>
             )}
 
-            {/* Static 3D Matey sitting cleanly on the right side (no sprite animation / no white floor puddle) */}
-            <Image
-              source={MATEY_STATIC_HERO}
-              style={styles.heroMascotImg}
-              resizeMode="contain"
-            />
-
             <View style={styles.heroContent}>
               <View style={styles.heroTopRow}>
                 <Text style={styles.heroLabel}>Số dư ròng</Text>
@@ -325,9 +356,61 @@ export default function GroupsScreen() {
             ]}
           />
 
-          {/* 2-Column Option C Bento Group Grid */}
+          {/* 2-Column Option C Bento Group Grid (Skeleton while initial loading) */}
           <Animated.View layout={LinearTransition.springify()} style={styles.bentoGrid}>
-            {filteredGroups.map((g, idx) => {
+            {initialLoading ? (
+              [0, 1].map((sk) => (
+                <View key={`sk-${sk}`} style={styles.bentoTileWrap}>
+                  <View
+                    style={[
+                      styles.bentoGroupCard,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                        gap: 12,
+                      },
+                    ]}
+                  >
+                    <View style={styles.bentoTileTop}>
+                      <View
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 12,
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
+                        }}
+                      />
+                      <View
+                        style={{
+                          width: 44,
+                          height: 22,
+                          borderRadius: 99,
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)',
+                        }}
+                      />
+                    </View>
+                    <View style={{ gap: 6 }}>
+                      <View
+                        style={{
+                          width: '68%',
+                          height: 15,
+                          borderRadius: 8,
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.08)',
+                        }}
+                      />
+                      <View
+                        style={{
+                          width: '45%',
+                          height: 13,
+                          borderRadius: 7,
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)',
+                        }}
+                      />
+                    </View>
+                  </View>
+                </View>
+              ))
+            ) : filteredGroups.map((g, idx) => {
               const tileColor = sliceColors[idx % sliceColors.length];
               return (
                 <Animated.View
@@ -498,17 +581,8 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  heroMascotImg: {
-    position: 'absolute',
-    right: 10,
-    bottom: 0,
-    width: 104,
-    height: 118,
-    zIndex: 4,
-  },
   heroContent: {
     padding: 18,
-    paddingRight: 116,
     gap: 8,
     zIndex: 5,
   },

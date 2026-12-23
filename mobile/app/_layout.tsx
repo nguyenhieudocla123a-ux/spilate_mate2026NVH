@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { NotificationProvider } from '@/context/NotificationContext';
 import { AppThemeProvider, useAppTheme } from '@/context/ThemeContext';
 import { AnimatedSplashOverlay } from '@/components/AnimatedSplashOverlay';
+import { AppDialogHost } from '@/components/AppDialog';
 import { GlobalRealtimeOverlay } from '@/components/GlobalRealtimeOverlay';
 import { initSoundEngine } from '@/services/sound';
 
@@ -84,6 +85,7 @@ function RootLayoutNav() {
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Thanh toán VietQR' }} />
       </Stack>
       <GlobalRealtimeOverlay />
+      <AppDialogHost />
       <AnimatedSplashOverlay visible={splashVisible} onDone={dismissSplash} />
     </ThemeProvider>
   );

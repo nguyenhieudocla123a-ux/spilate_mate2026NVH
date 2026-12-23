@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
@@ -17,6 +19,7 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
+import { appAlert } from '@/components/AppDialog';
 import { LucianButton } from '@/components/LucianComponents';
 import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useAuth } from '@/context/AuthContext';
@@ -55,6 +58,51 @@ export default function EventDetailScreen() {
   );
   const [viewerPhoto, setViewerPhoto] = useState<LightboxPhoto | null>(null);
   const [showAddPhotoSheet, setShowAddPhotoSheet] = useState(false);
+  const [showEditInfo, setShowEditInfo] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [savingInfo, setSavingInfo] = useState(false);
+
+  const openEditInfoModal = () => {
+    playSfx('pop');
+    setEditTitle(event.title);
+    setEditLocation(event.location === 'Chưa gắn địa điểm' ? '' : event.location || '');
+    setEditNote(event.note || '');
+    setShowEditInfo(true);
+  };
+
+  const handleSaveInfo = async () => {
+    const cleanTitle = editTitle.trim();
+    if (!cleanTitle) {
+      appAlert('Thiếu thông tin', 'Vui lòng nhập tên sự kiện.');
+      return;
+    }
+    const cleanLoc = editLocation.trim();
+    const cleanNote = editNote.trim();
+    setSavingInfo(true);
+    try {
+      if (token && token !== 'demo-token' && groupId && eventId && !eventId.startsWith('demo-')) {
+        await api.updateExpenseInfo(token, groupId, eventId, {
+          title: cleanTitle,
+          location: cleanLoc,
+          note: cleanNote,
+        });
+      }
+      setEvent((prev) => ({
+        ...prev,
+        title: cleanTitle,
+        location: cleanLoc || 'Chưa gắn địa điểm',
+        note: cleanNote,
+      }));
+      playSfx('success');
+      setShowEditInfo(false);
+    } catch (e: unknown) {
+      appAlert('Không thể cập nhật', e instanceof Error ? e.message : 'Vui lòng thử lại sau.');
+    } finally {
+      setSavingInfo(false);
+    }
+  };
 
   useEffect(() => {
     const found = DEMO_GROUP_EVENTS.find((e) => e.id === eventId);
@@ -93,7 +141,7 @@ export default function EventDetailScreen() {
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
     if (perm.status !== 'granted') {
-      Alert.alert('Chưa cấp quyền', 'Vui lòng cấp quyền Camera / Thư viện ảnh để thêm ảnh cho cuộc vui.');
+      appAlert('Chưa cấp quyền', 'Vui lòng cấp quyền Camera / Thư viện ảnh để thêm ảnh cho cuộc vui.');
       return;
     }
 
@@ -195,13 +243,34 @@ export default function EventDetailScreen() {
             <View style={styles.heroTopRow}>
               <View style={styles.typePill}>
                 <Ionicons
-                  name={event.splitType === 'WHEEL' ? 'aperture' : 'sparkles'}
+                  name={event.splitType === 'WHEEL' ? 'aperture' : 'receipt-outline'}
                   size={13}
                   color={Theme.text}
                 />
                 <Text style={styles.typePillText}>{SPLIT_TYPE_LABELS[event.splitType]}</Text>
               </View>
-              <Text style={styles.dateText}>{event.dateLabel}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={styles.dateText}>{event.dateLabel}</Text>
+                <Pressable
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    {
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      backgroundColor: 'rgba(255,255,255,0.16)',
+                      paddingHorizontal: 9,
+                      paddingVertical: 4,
+                      borderRadius: 99,
+                    },
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={openEditInfoModal}
+                >
+                  <Ionicons name="create-outline" size={13} color="#FFFFFF" />
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>Sửa</Text>
+                </Pressable>
+              </View>
             </View>
 
             <Text style={styles.eventTitle}>{event.title}</Text>
@@ -214,12 +283,15 @@ export default function EventDetailScreen() {
                   Người ứng tiền trước: <Text style={styles.metaBold}>{event.paidByName}</Text>
                 </Text>
               </View>
-              {event.location ? (
-                <View style={styles.metaRow}>
-                  <Ionicons name="location-outline" size={16} color="#6EE7B7" />
-                  <Text style={styles.metaText}>{event.location}</Text>
-                </View>
-              ) : null}
+              <Pressable
+                hitSlop={6}
+                style={({ pressed }) => [styles.metaRow, pressed && styles.pressed]}
+                onPress={openEditInfoModal}
+              >
+                <Ionicons name="location-outline" size={16} color="#6EE7B7" />
+                <Text style={styles.metaText}>{event.location || 'Chưa gắn địa điểm'}</Text>
+                <Ionicons name="pencil" size={12} color="rgba(255,255,255,0.65)" />
+              </Pressable>
             </View>
 
             {event.note ? (
@@ -436,16 +508,60 @@ export default function EventDetailScreen() {
                           Thành viên tham gia
                         </Text>
                       )}
+                      {(() => {
+                        const pct =
+                          event.totalAmount > 0
+                            ? Math.min(100, Math.max(0, Math.round((sp.amount / event.totalAmount) * 100)))
+                            : 0;
+                        return (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                            <View
+                              style={{
+                                flex: 1,
+                                height: 4,
+                                borderRadius: 99,
+                                backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <View
+                                style={{
+                                  width: `${pct}%`,
+                                  height: '100%',
+                                  borderRadius: 99,
+                                  backgroundColor: sp.amount === 0 ? 'transparent' : avatarColor,
+                                }}
+                              />
+                            </View>
+                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, minWidth: 28 }}>
+                              {pct}%
+                            </Text>
+                          </View>
+                        );
+                      })()}
                     </View>
                   </View>
                   <Text
                     style={[
                       styles.splitAmt,
                       styles.tabular,
-                      { color: sp.amount === 0 ? colors.textLight : colors.text },
+                      {
+                        color:
+                          sp.isPayer && sp.amount === 0
+                            ? colors.primaryDark
+                            : sp.amount === 0
+                              ? colors.textLight
+                              : colors.text,
+                      },
                     ]}
                   >
-                    {sp.amount === 0 ? 'Miễn phí 0 đ' : formatVnd(sp.amount)}
+                    {sp.isPayer
+                      ? sp.amount === 0
+                        ? `Nhận lại ${formatVnd(event.totalAmount)}`
+                        : `Chịu ${formatVnd(sp.amount)}`
+                      : sp.amount === 0
+                        ? 'Miễn phí 0 đ'
+                        : formatVnd(sp.amount)}
                   </Text>
                 </View>
               );
@@ -515,6 +631,136 @@ export default function EventDetailScreen() {
             </Pressable>
           </Animated.View>
         </Pressable>
+      </Modal>
+
+      {/* Edit Event Info Modal (Title, Location, Note) */}
+      <Modal
+        visible={showEditInfo}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!savingInfo) setShowEditInfo(false);
+        }}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <Pressable
+            style={[styles.sheetBackdrop, { backgroundColor: colors.backdropScrim }]}
+            onPress={() => {
+              if (!savingInfo) setShowEditInfo(false);
+            }}
+          >
+            <Animated.View
+              entering={ZoomIn.springify()}
+              style={[
+                styles.sheetCard,
+                shadowStyle,
+                { backgroundColor: colors.modalBg, borderColor: colors.border, gap: 12 },
+              ]}
+            >
+              <Pressable style={{ gap: 12 }} onPress={() => {}}>
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                  Cập nhật thông tin sự kiện
+                </Text>
+
+                <View style={{ gap: 6 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
+                    Tên sự kiện / cuộc vui
+                  </Text>
+                  <TextInput
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.text,
+                      borderRadius: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      fontSize: 14,
+                      fontWeight: '600',
+                    }}
+                    placeholder="Ví dụ: Lẩu gà lá é cuối tuần"
+                    placeholderTextColor={colors.textLight}
+                    value={editTitle}
+                    onChangeText={setEditTitle}
+                  />
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
+                    Địa điểm
+                  </Text>
+                  <TextInput
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.text,
+                      borderRadius: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      fontSize: 14,
+                      fontWeight: '600',
+                    }}
+                    placeholder="Ví dụ: Quán Tao Ngộ, Quận 3..."
+                    placeholderTextColor={colors.textLight}
+                    value={editLocation}
+                    onChangeText={setEditLocation}
+                  />
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
+                    Ghi chú
+                  </Text>
+                  <TextInput
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.text,
+                      borderRadius: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      fontSize: 14,
+                      minHeight: 72,
+                      textAlignVertical: 'top',
+                    }}
+                    placeholder="Thêm ghi chú cho cả nhóm..."
+                    placeholderTextColor={colors.textLight}
+                    multiline
+                    value={editNote}
+                    onChangeText={setEditNote}
+                  />
+                </View>
+
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                  <LucianButton
+                    compact
+                    shimmer={false}
+                    variant="glass"
+                    label="Huỷ"
+                    style={{ flex: 1 }}
+                    disabled={savingInfo}
+                    onPress={() => setShowEditInfo(false)}
+                  />
+                  <LucianButton
+                    compact
+                    shimmer={false}
+                    variant="primary"
+                    icon="checkmark-outline"
+                    label={savingInfo ? 'Đang lưu...' : 'Lưu thay đổi'}
+                    style={{ flex: 1 }}
+                    disabled={savingInfo}
+                    onPress={handleSaveInfo}
+                  />
+                </View>
+              </Pressable>
+            </Animated.View>
+          </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
     </View>

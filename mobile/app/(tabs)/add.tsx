@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SoundPressable as Pressable } from '@/components/SoundPressable';
+import { appAlert } from '@/components/AppDialog';
 import { LucianButton, LucianSegmentedControl } from '@/components/LucianComponents';
 import { MintVioletBackdrop } from '@/components/MintVioletBackdrop';
 import { NotificationBellButton } from '@/components/NotificationBellButton';
@@ -470,7 +471,7 @@ export default function AddExpenseScreen() {
   const handleAddItem = () => {
     const price = Number(newItemPrice.replace(/[^0-9]/g, ''));
     if (!newItemName.trim() || !price || price <= 0) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên món và giá tiền hợp lệ');
+      appAlert('Thiếu thông tin', 'Vui lòng nhập tên món và giá tiền hợp lệ');
       return;
     }
     const created: BillItem = {
@@ -599,7 +600,7 @@ export default function AddExpenseScreen() {
     setShowReceiptPicker(false);
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Chưa cấp quyền Camera', 'Vui lòng cấp quyền Camera trong Cài đặt để chụp ảnh hóa đơn.');
+      appAlert('Chưa cấp quyền Camera', 'Vui lòng cấp quyền Camera trong Cài đặt để chụp ảnh hóa đơn.');
       return;
     }
     const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 });
@@ -612,7 +613,7 @@ export default function AddExpenseScreen() {
     setShowReceiptPicker(false);
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Chưa cấp quyền Ảnh', 'Vui lòng cấp quyền Thư viện ảnh để chọn hóa đơn.');
+      appAlert('Chưa cấp quyền Ảnh', 'Vui lòng cấp quyền Thư viện ảnh để chọn hóa đơn.');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });

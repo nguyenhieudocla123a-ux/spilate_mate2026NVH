@@ -97,6 +97,8 @@ public class ExpenseController {
 
     public record AddPhotosRequest(String receiptUrl, List<String> photoUrls) {}
 
+    public record UpdateExpenseInfoRequest(String title, String location, String note) {}
+
     @GetMapping
     @Transactional(readOnly = true)
     public List<ExpenseSummaryResponse> listExpenses(@PathVariable UUID groupId) {
@@ -114,6 +116,38 @@ public class ExpenseController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expense does not belong to group");
         }
         return toDetailResponse(exp);
+    }
+
+    @PatchMapping("/{expenseId}")
+    @Transactional
+    public ExpenseDetailResponse updateExpenseInfo(
+            @PathVariable UUID groupId,
+            @PathVariable UUID expenseId,
+            @RequestBody UpdateExpenseInfoRequest req
+    ) {
+        Expense exp = expenseRepo.findById(expenseId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Expense not found"));
+        if (!exp.getGroup().getId().equals(groupId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expense does not belong to group");
+        }
+        if (req.title() != null && !req.title().trim().isBlank()) {
+            exp.setTitle(req.title().trim());
+        }
+        if (req.location() != null) {
+            exp.setLocation(req.location().trim());
+        }
+        if (req.note() != null) {
+            exp.setNote(req.note().trim());
+        }
+        ExpenseDetailResponse detail = toDetailResponse(expenseRepo.save(exp));
+        realtimeHandler.broadcastToGroup(
+                groupId,
+                "GROUP_UPDATED",
+                exp.getPaidByMember().getDisplayName(),
+                "Thông tin sự kiện \"" + exp.getTitle() + "\" vừa được cập nhật",
+                Map.of("expenseId", exp.getId())
+        );
+        return detail;
     }
 
     @PatchMapping("/{expenseId}/photos")

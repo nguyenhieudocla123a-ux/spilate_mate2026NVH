@@ -176,6 +176,13 @@ public class GroupRealtimeHandler extends TextWebSocketHandler {
                         if (!eventTitle.isBlank()) state.put("eventTitle", eventTitle);
                         state.put("billMode", root.path("billMode").asText("100"));
                         state.put("customPercent", root.path("customPercent").asText("30"));
+                        if (root.path("closeWinnerModal").asBoolean(false)) {
+                            state.put("closeWinnerModal", true);
+                        }
+                        String lockReason = root.path("lockReason").asText("").trim();
+                        if (!lockReason.isBlank()) {
+                            state.put("lockReason", lockReason);
+                        }
                         JsonNode weightsNode = root.path("weights");
                         if (weightsNode.isObject()) {
                             state.put("weights", objectMapper.treeToValue(weightsNode, LinkedHashMap.class));
